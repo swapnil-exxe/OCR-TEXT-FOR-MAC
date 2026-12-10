@@ -117,10 +117,10 @@ Immediate Clipboard Write (ClipboardService) ──► Floating HUD (HUDToastVie
 
 ## Download, Build & Run
 
-### Download Prebuilt Apps (macOS & Windows)
-Visit the **[GitHub Releases page](https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC/releases)** to download:
-- **macOS (Apple Silicon)**: `SniperHAT-macOS-arm64.zip` → unzip and move `SniperHAT.app` to `/Applications`
-- **Windows 10/11 (x64)**: `SniperHAT-Windows-x64.zip` → unzip and run `SniperHAT.exe`
+### Download Prebuilt Apps (Direct Download — macOS & Windows)
+- **macOS (Apple Silicon / macOS 14+)**: [**Download `SniperHAT.dmg`**](https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC/releases/latest/download/SniperHAT.dmg) — double-click the `.dmg`, drag **SniperHAT** to **Applications**, and open.
+- **Windows 10/11 (x64)**: [**Download `SniperHAT.exe`**](https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC/releases/latest/download/SniperHAT.exe) — double-click `SniperHAT.exe` to run directly (self-contained, no installer needed).
+- **All Releases**: [github.com/swapnil-exxe/OCR-TEXT-FOR-MAC/releases](https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC/releases)
 
 *(Automated builds are produced by [`.github/workflows/release.yml`](.github/workflows/release.yml) on release tags `v*`.)*
 
