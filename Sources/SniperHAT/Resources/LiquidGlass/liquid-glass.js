@@ -12,6 +12,7 @@ const DEFAULTS = {
   highlight: 0.9,
   theme: 'dark',
   backgroundImage: null,
+  paused: false,
   pointer: null, // { x, y } in host CSS px; defaults to top-right if null
   shapes: null   // optional [{ x, y, width, height, radius }] in host CSS px
 };
@@ -440,7 +441,7 @@ export function createLiquidGlass(host, initialOptions = {}) {
 
   function draw(now) {
     rafId = null;
-    if (destroyed || !isVisible || !isPageVisible) return;
+    if (destroyed || options.paused || !isVisible || !isPageVisible) return;
 
     const isStatic = reducedMotion || Boolean(options.backgroundImage);
     const timeSec = isStatic ? 0.0 : (now - startTime) * 0.001;
@@ -483,7 +484,7 @@ export function createLiquidGlass(host, initialOptions = {}) {
   }
 
   function scheduleRender() {
-    if (destroyed || !isVisible || !isPageVisible) return;
+    if (destroyed || options.paused || !isVisible || !isPageVisible) return;
     const isStatic = reducedMotion || Boolean(options.backgroundImage);
     if (isStatic && !needsStaticRender) return;
     if (rafId == null) rafId = requestAnimationFrame(draw);
@@ -497,8 +498,12 @@ export function createLiquidGlass(host, initialOptions = {}) {
   }
 
   const onPointerMove = (e) => {
+    if (options.paused) return;
     const r = host.getBoundingClientRect();
-    pointerPos = { x: e.clientX - r.left, y: e.clientY - r.top };
+    const nx = e.clientX - r.left;
+    const ny = e.clientY - r.top;
+    if (Math.abs(nx - pointerPos.x) < 2 && Math.abs(ny - pointerPos.y) < 2) return;
+    pointerPos = { x: nx, y: ny };
     needsStaticRender = true;
     scheduleRender();
   };
@@ -569,6 +574,10 @@ export function createLiquidGlass(host, initialOptions = {}) {
     set(next = {}) {
       if (destroyed) return;
       options = { ...options, ...next };
+      if (options.paused) {
+        stopLoop();
+        return;
+      }
       if (next.pointer) {
         pointerPos = { x: next.pointer.x, y: next.pointer.y };
       }

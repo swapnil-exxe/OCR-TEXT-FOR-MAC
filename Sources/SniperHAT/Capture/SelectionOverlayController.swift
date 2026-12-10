@@ -13,7 +13,12 @@ final class SelectionOverlayController {
     private var capturedRegions: [SelectedScreenRegion] = []
     private var completion: ((SelectionOutcome) -> Void)?
     private var keyMonitor: Any?
+    private var globalKeyMonitor: Any?
     private var hudWindow: NSWindow?
+
+    var isSelecting: Bool {
+        !windows.isEmpty
+    }
 
     func beginSelection(multiRegion: Bool, completion: @escaping (SelectionOutcome) -> Void) {
         cancelInternal(notify: false)
@@ -62,6 +67,15 @@ final class SelectionOverlayController {
                 }
             }
             return event
+        }
+
+        // Fallback Escape monitor in case another app still holds key focus momentarily
+        globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.keyCode == 53 {
+                Task { @MainActor [weak self] in
+                    self?.cancel()
+                }
+            }
         }
     }
 
@@ -120,6 +134,10 @@ final class SelectionOverlayController {
         if let monitor = keyMonitor {
             NSEvent.removeMonitor(monitor)
             keyMonitor = nil
+        }
+        if let gMonitor = globalKeyMonitor {
+            NSEvent.removeMonitor(gMonitor)
+            globalKeyMonitor = nil
         }
         hudWindow?.orderOut(nil)
         hudWindow = nil

@@ -47,6 +47,7 @@ struct SettingsWindowView: View {
                     // Top Liquid Glass tab bar with sliding Apple-style pill
                     HStack(spacing: 6) {
                         ForEach(SettingsTab.allCases) { tab in
+                            let isSelected = viewModel.selectedTab == tab
                             Button {
                                 withAnimation(SniperHATTheme.spring) {
                                     viewModel.selectedTab = tab
@@ -59,9 +60,9 @@ struct SettingsWindowView: View {
                                         .font(.system(size: 11, weight: .medium))
                                 }
                                 .frame(width: 74, height: 50)
-                                .foregroundStyle(viewModel.selectedTab == tab ? SniperHATTheme.accent : .secondary)
+                                .foregroundStyle(isSelected ? SniperHATTheme.accent : .secondary)
                                 .background {
-                                    if viewModel.selectedTab == tab {
+                                    if isSelected {
                                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                                             .fill(Color.primary.opacity(0.10))
                                             .overlay(
@@ -69,10 +70,18 @@ struct SettingsWindowView: View {
                                                     .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
                                             )
                                             .matchedGeometryEffect(id: "activeSettingsTab", in: tabNamespace)
+                                    } else {
+                                        // Non-zero alpha fill + explicit contentShape ensures the entire tile is clickable
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .fill(Color.primary.opacity(0.001))
                                     }
                                 }
+                                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
                             .buttonStyle(.plain)
+                            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .accessibilityLabel(tab.rawValue)
+                            .accessibilityAddTraits(isSelected ? [.isSelected] : [])
                         }
                     }
                     .padding(.horizontal, 14)

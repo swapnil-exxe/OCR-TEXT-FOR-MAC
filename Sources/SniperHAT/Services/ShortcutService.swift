@@ -151,8 +151,8 @@ final class ShortcutService: ObservableObject {
                     nil,
                     &hotKeyID
                 )
-                if status == noErr {
-                    Task { @MainActor in
+                if status == noErr, hotKeyID.signature == FourCharCode(0x53484154) {
+                    MainActor.assumeIsolated {
                         if let action = service.idToAction[hotKeyID.id] {
                             service.handlerCallback?(action)
                         }

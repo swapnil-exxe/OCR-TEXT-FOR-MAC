@@ -42,7 +42,7 @@ struct RefractiveGlassBackground: NSViewRepresentable {
 
         context.coordinator.theme = colorScheme == .light ? "light" : "dark"
         context.coordinator.shapes = shapes
-        context.coordinator.startPointerMonitor(for: webView)
+        context.coordinator.startMonitors(for: webView)
 
         if let hostURL = Bundle.module.url(forResource: "host", withExtension: "html", subdirectory: "LiquidGlass") {
             let readAccessDir = hostURL.deletingLastPathComponent()
@@ -62,7 +62,7 @@ struct RefractiveGlassBackground: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ webView: NonInteractiveGlassWebView, coordinator: Coordinator) {
-        coordinator.stopPointerMonitor()
+        coordinator.stopMonitors()
         webView.evaluateJavaScript("window.__sniperGlass?.destroy();", completionHandler: nil)
         webView.stopLoading()
         webView.navigationDelegate = nil
@@ -73,31 +73,63 @@ struct RefractiveGlassBackground: NSViewRepresentable {
         var theme: String = "dark"
         var shapes: [GlassShapeDescriptor] = []
         private var mouseMonitor: Any?
+        private var occlusionObserver: NSObjectProtocol?
+        private var lastPointer: CGPoint = .zero
+        private var isPaused = false
 
-        func startPointerMonitor(for webView: WKWebView) {
-            stopPointerMonitor()
+        func startMonitors(for webView: WKWebView) {
+            stopMonitors()
             mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self, weak webView] event in
-                guard let self, let webView, self.isLoaded,
-                      let win = webView.window, event.window === win else {
+                guard let self, let webView, self.isLoaded, !self.isPaused,
+                      let win = webView.window, win.isVisible, event.window === win else {
                     return event
                 }
                 let local = webView.convert(event.locationInWindow, from: nil)
+                if abs(local.x - self.lastPointer.x) < 2, abs(local.y - self.lastPointer.y) < 2 {
+                    return event
+                }
+                self.lastPointer = local
                 let flippedY = webView.bounds.height - local.y
                 let js = "window.__sniperGlass?.set({pointer:{x:\(local.x),y:\(flippedY)}});"
                 webView.evaluateJavaScript(js, completionHandler: nil)
                 return event
             }
+
+            occlusionObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didChangeOcclusionStateNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self, weak webView] notification in
+                guard let self, let webView,
+                      let win = webView.window,
+                      (notification.object as? NSWindow) === win else { return }
+                let visible = win.isVisible && win.occlusionState.contains(.visible)
+                self.setPaused(!visible, on: webView)
+            }
         }
 
-        func stopPointerMonitor() {
+        func stopMonitors() {
             if let monitor = mouseMonitor {
                 NSEvent.removeMonitor(monitor)
                 mouseMonitor = nil
             }
+            if let occlusionObserver {
+                NotificationCenter.default.removeObserver(occlusionObserver)
+                self.occlusionObserver = nil
+            }
+        }
+
+        private func setPaused(_ paused: Bool, on webView: WKWebView) {
+            guard isPaused != paused else { return }
+            isPaused = paused
+            guard isLoaded else { return }
+            webView.evaluateJavaScript("window.__sniperGlass?.set({paused:\(paused ? "true" : "false")});", completionHandler: nil)
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             isLoaded = true
+            let visible = (webView.window?.isVisible ?? true) && (webView.window?.occlusionState.contains(.visible) ?? true)
+            isPaused = !visible
             pushState(to: webView)
         }
 
@@ -106,7 +138,7 @@ struct RefractiveGlassBackground: NSViewRepresentable {
             let shapesPayload = shapes.prefix(12).map { s in
                 "{\"x\":\(s.x),\"y\":\(s.y),\"width\":\(s.width),\"height\":\(s.height),\"radius\":\(s.radius)}"
             }.joined(separator: ",")
-            let js = "window.__sniperGlass?.set({theme:'\(theme)',shapes:[\(shapesPayload)]});"
+            let js = "window.__sniperGlass?.set({theme:'\(theme)',paused:\(isPaused ? "true" : "false"),shapes:[\(shapesPayload)]});"
             webView.evaluateJavaScript(js, completionHandler: nil)
         }
     }
