@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 struct HistoryItem: Identifiable, Codable, Equatable {
