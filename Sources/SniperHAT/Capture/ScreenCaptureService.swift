@@ -53,6 +53,12 @@ final class ScreenCaptureService: @unchecked Sendable {
         return cachedDisplays[displayID]
     }
 
+    private func updateCachedDisplays(_ map: [CGDirectDisplayID: SCDisplay]) {
+        lock.lock()
+        cachedDisplays = map
+        lock.unlock()
+    }
+
     private func resolveDisplay(for displayID: CGDirectDisplayID, forceRefresh: Bool = false) async throws -> SCDisplay {
         if !forceRefresh, let hit = cachedDisplay(for: displayID) {
             return hit
@@ -72,9 +78,7 @@ final class ScreenCaptureService: @unchecked Sendable {
         for d in content.displays {
             map[d.displayID] = d
         }
-        lock.lock()
-        cachedDisplays = map
-        lock.unlock()
+        updateCachedDisplays(map)
 
         guard let display = map[displayID] else {
             throw ScreenCaptureError.displayNotFound
