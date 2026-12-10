@@ -76,28 +76,36 @@ vec3 sampleBackground(vec2 px) {
   }
 
   // Animated soft-colour glow background (Dark & Light)
-  float t = uTime * 0.22;
+  float t = uTime * 0.28;
   vec2 p = uv * 2.0 - 1.0;
   p.x *= uResolution.x / max(uResolution.y, 1.0);
 
-  float g1 = exp(-1.6 * length(p - vec2(0.55 * sin(t), 0.45 * cos(t * 0.8))));
-  float g2 = exp(-1.8 * length(p - vec2(-0.55 * cos(t * 0.7), -0.4 * sin(t * 0.9))));
-  float g3 = exp(-2.2 * length(p - vec2(0.2 * cos(t * 1.1), -0.5 * sin(t * 0.5))));
+  float g1 = exp(-1.35 * length(p - vec2(0.50 * sin(t), 0.42 * cos(t * 0.8))));
+  float g2 = exp(-1.55 * length(p - vec2(-0.55 * cos(t * 0.7), -0.35 * sin(t * 0.9))));
+  float g3 = exp(-1.85 * length(p - vec2(0.65 * cos(t * 0.55), -0.45 * sin(t * 0.65))));
+  float g4 = exp(-2.00 * length(p - vec2(-0.45 * sin(t * 0.9), 0.50 * cos(t * 0.6))));
 
   if (uIsDark > 0.5) {
-    vec3 base = vec3(0.075, 0.085, 0.115);
-    vec3 cyanGlow = vec3(0.10, 0.52, 0.78);
-    vec3 indigoGlow = vec3(0.28, 0.24, 0.68);
-    vec3 tealGlow = vec3(0.08, 0.44, 0.52);
-    return base + cyanGlow * g1 * 0.55 + indigoGlow * g2 * 0.48 + tealGlow * g3 * 0.40;
+    vec3 base = vec3(0.045, 0.052, 0.078);
+    vec3 electricBlue = vec3(0.16, 0.46, 0.98);
+    vec3 iceCyan = vec3(0.26, 0.68, 0.96);
+    vec3 magenta = vec3(0.76, 0.18, 0.68);
+    vec3 amber = vec3(0.86, 0.52, 0.16);
+    return base
+      + electricBlue * g1 * 0.68
+      + iceCyan * g2 * 0.46
+      + amber * g3 * 0.42
+      + magenta * g4 * 0.45;
   } else {
-    vec3 base = vec3(0.91, 0.93, 0.97);
-    vec3 skyGlow = vec3(0.55, 0.80, 0.98);
-    vec3 lavenderGlow = vec3(0.72, 0.74, 0.98);
-    vec3 mintGlow = vec3(0.60, 0.88, 0.86);
-    vec3 col = mix(base, skyGlow, g1 * 0.48);
-    col = mix(col, lavenderGlow, g2 * 0.38);
-    col = mix(col, mintGlow, g3 * 0.30);
+    vec3 base = vec3(0.92, 0.94, 0.98);
+    vec3 skyGlow = vec3(0.46, 0.76, 0.98);
+    vec3 lavenderGlow = vec3(0.68, 0.64, 0.98);
+    vec3 peachGlow = vec3(0.98, 0.76, 0.58);
+    vec3 mintGlow = vec3(0.54, 0.88, 0.84);
+    vec3 col = mix(base, skyGlow, g1 * 0.55);
+    col = mix(col, lavenderGlow, g2 * 0.42);
+    col = mix(col, peachGlow, g3 * 0.34);
+    col = mix(col, mintGlow, g4 * 0.30);
     return col;
   }
 }

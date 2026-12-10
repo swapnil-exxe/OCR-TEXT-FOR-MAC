@@ -30,12 +30,13 @@ private final class SettingsWindowViewModel: ObservableObject {
 
 struct SettingsWindowView: View {
     @StateObject private var viewModel = SettingsWindowViewModel()
+    @Namespace private var tabNamespace
 
     var body: some View {
         GeometryReader { geo in
             let shapes: [GlassShapeDescriptor] = [
                 GlassShapeDescriptor(x: 12, y: 10, width: max(100, geo.size.width - 24), height: 56, radius: 14),
-                GlassShapeDescriptor(x: 16, y: 82, width: max(100, geo.size.width - 32), height: max(120, geo.size.height - 98), radius: 16)
+                GlassShapeDescriptor(x: 16, y: 82, width: max(100, geo.size.width - 32), height: max(120, geo.size.height - 98), radius: 18)
             ]
 
             ZStack {
@@ -43,11 +44,13 @@ struct SettingsWindowView: View {
                     .ignoresSafeArea()
 
                 VStack(spacing: 0) {
-                    // Top Liquid Glass tab bar
+                    // Top Liquid Glass tab bar with sliding Apple-style pill
                     HStack(spacing: 6) {
                         ForEach(SettingsTab.allCases) { tab in
                             Button {
-                                viewModel.selectedTab = tab
+                                withAnimation(SniperHATTheme.spring) {
+                                    viewModel.selectedTab = tab
+                                }
                             } label: {
                                 VStack(spacing: 4) {
                                     Image(systemName: tab.symbol)
@@ -57,10 +60,17 @@ struct SettingsWindowView: View {
                                 }
                                 .frame(width: 74, height: 50)
                                 .foregroundStyle(viewModel.selectedTab == tab ? SniperHATTheme.accent : .secondary)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(viewModel.selectedTab == tab ? Color.primary.opacity(0.10) : Color.clear)
-                                )
+                                .background {
+                                    if viewModel.selectedTab == tab {
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .fill(Color.primary.opacity(0.10))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                    .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
+                                            )
+                                            .matchedGeometryEffect(id: "activeSettingsTab", in: tabNamespace)
+                                    }
+                                }
                             }
                             .buttonStyle(.plain)
                         }
@@ -69,7 +79,7 @@ struct SettingsWindowView: View {
                     .padding(.vertical, 10)
 
                     Divider()
-                        .opacity(0.4)
+                        .opacity(0.35)
 
                     ScrollView {
                         Group {
@@ -90,6 +100,11 @@ struct SettingsWindowView: View {
                                 AboutSettingsView()
                             }
                         }
+                        .id(viewModel.selectedTab)
+                        .transition(.asymmetric(
+                            insertion: .opacity.combined(with: .offset(y: 8)),
+                            removal: .opacity
+                        ))
                         .padding(20)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

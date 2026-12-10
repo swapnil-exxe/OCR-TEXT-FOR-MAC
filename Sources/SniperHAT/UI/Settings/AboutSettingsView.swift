@@ -5,14 +5,22 @@ struct AboutSettingsView: View {
         VStack(spacing: 18) {
             GlassSectionCard {
                 HStack(spacing: 16) {
-                    Image(nsImage: MenuBarIconGenerator.statusIcon(style: .reticleHat, watchModeActive: false))
-                        .renderingMode(.template)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: 44, height: 44)
-                        .foregroundStyle(SniperHATTheme.accent)
-                        .padding(12)
-                        .background(SniperHATTheme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    if let appIcon = NSApp.applicationIconImage {
+                        Image(nsImage: appIcon)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 64, height: 64)
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    } else {
+                        Image(nsImage: MenuBarIconGenerator.statusIcon(style: .reticleHat, watchModeActive: false))
+                            .renderingMode(.template)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 44, height: 44)
+                            .foregroundStyle(SniperHATTheme.accent)
+                            .padding(12)
+                            .background(SniperHATTheme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
 
                     VStack(alignment: .leading, spacing: 4) {
                         Text("SniperHAT")

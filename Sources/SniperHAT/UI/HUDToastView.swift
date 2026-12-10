@@ -69,9 +69,25 @@ final class HUDToastController {
             panel = p
         }
 
-        panel?.setFrame(NSRect(origin: origin, size: NSSize(width: width, height: height)), display: true)
+        let targetFrame = NSRect(origin: origin, size: NSSize(width: width, height: height))
         panel?.contentView = hosting
-        panel?.orderFrontRegardless()
+
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            panel?.setFrame(targetFrame, display: true)
+            panel?.alphaValue = 1
+            panel?.orderFrontRegardless()
+        } else {
+            let startFrame = targetFrame.offsetBy(dx: 0, dy: 10)
+            panel?.setFrame(startFrame, display: false)
+            panel?.alphaValue = 0
+            panel?.orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.22
+                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.3, 1.0)
+                panel?.animator().alphaValue = 1
+                panel?.animator().setFrame(targetFrame, display: true)
+            }
+        }
 
         if duration > 0 {
             let work = DispatchWorkItem { [weak self] in
@@ -85,7 +101,23 @@ final class HUDToastController {
     func dismiss() {
         dismissWorkItem?.cancel()
         dismissWorkItem = nil
-        panel?.orderOut(nil)
+        guard let panel else { return }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            panel.orderOut(nil)
+            return
+        }
+        let endFrame = panel.frame.offsetBy(dx: 0, dy: 6)
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.16
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            panel.animator().alphaValue = 0
+            panel.animator().setFrame(endFrame, display: true)
+        }, completionHandler: { [weak panel] in
+            Task { @MainActor in
+                panel?.orderOut(nil)
+                panel?.alphaValue = 1
+            }
+        })
     }
 }
 
