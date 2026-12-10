@@ -34,6 +34,7 @@
 | **Windows** (Windows 10/11 x64) | [**Download `SniperHAT.exe`**](https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC/releases/latest/download/SniperHAT.exe) | Double-click `SniperHAT.exe` to run directly (self-contained) |
 
 > **All Releases**: [github.com/swapnil-exxe/OCR-TEXT-FOR-MAC/releases](https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC/releases)
+> **macOS Gatekeeper Note**: Because `SniperHAT.dmg` is not notarized with a paid Apple Developer ID certificate, macOS may show *"Apple could not verify SniperHAT"* on first launch. Click **Done**, open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** (or run `xattr -dr com.apple.quarantine /Applications/SniperHAT.app`).
 
 ### Option 2 — Terminal / PowerShell One-Line Download & Run
 
