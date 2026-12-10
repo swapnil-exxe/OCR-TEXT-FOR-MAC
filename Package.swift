@@ -1,4 +1,4 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 5.9
 import PackageDescription
 
 let package = Package(
@@ -17,9 +17,6 @@ let package = Package(
                 .copy("Resources/LiquidGlass"),
                 .process("Resources/capture_success.mp3")
             ],
-            swiftSettings: [
-                .swiftLanguageMode(.v5)
-            ],
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),
@@ -35,10 +32,7 @@ let package = Package(
         .testTarget(
             name: "SniperHATTests",
             dependencies: ["SniperHAT"],
-            path: "Tests/SniperHATTests",
-            swiftSettings: [
-                .swiftLanguageMode(.v5)
-            ]
+            path: "Tests/SniperHATTests"
         )
     ]
 )

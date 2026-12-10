@@ -60,8 +60,8 @@ final class PermissionService: ObservableObject {
 
     nonisolated static func isPermissionDeniedError(_ error: Error) -> Bool {
         let nsError = error as NSError
-        if nsError.domain == SCStreamErrorDomain,
-           nsError.code == SCStreamError.userDeclined.rawValue {
+        // SCStreamError.userDeclined (-3801)
+        if nsError.domain == SCStreamErrorDomain, nsError.code == -3801 {
             return true
         }
         return !CGPreflightScreenCaptureAccess()
