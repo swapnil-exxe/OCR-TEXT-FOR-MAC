@@ -133,6 +133,9 @@ final class AppSettings: ObservableObject {
     }
 
     // OCR
+    @Published var fastRecognition: Bool {
+        didSet { defaults.set(fastRecognition, forKey: Keys.fastRecognition) }
+    }
     @Published var automaticLanguageDetection: Bool {
         didSet { defaults.set(automaticLanguageDetection, forKey: Keys.autoLanguage) }
     }
@@ -209,7 +212,8 @@ final class AppSettings: ObservableObject {
         self.showMenuBarIcon = defaults.object(forKey: Keys.showMenuBarIcon) as? Bool ?? true
         self.menuBarIconStyle = MenuBarIconStyle(rawValue: defaults.string(forKey: Keys.menuBarIconStyle) ?? "") ?? .reticleHat
 
-        self.automaticLanguageDetection = defaults.object(forKey: Keys.autoLanguage) as? Bool ?? true
+        self.fastRecognition = defaults.object(forKey: Keys.fastRecognition) as? Bool ?? true
+        self.automaticLanguageDetection = defaults.object(forKey: Keys.autoLanguage) as? Bool ?? false
         self.selectedVisionLanguage = defaults.string(forKey: Keys.visionLanguage) ?? "en-US"
         self.ignoreLineBreaks = defaults.object(forKey: Keys.ignoreLineBreaks) as? Bool ?? false
         self.tableDetectionMode = TableDetectionMode(rawValue: defaults.string(forKey: Keys.tableDetectionMode) ?? "") ?? .automatic
@@ -272,6 +276,7 @@ final class AppSettings: ObservableObject {
         static let showMenuBarIcon = "sniperhat.showMenuBarIcon"
         static let menuBarIconStyle = "sniperhat.menuBarIconStyle"
         static let autoLanguage = "sniperhat.autoLanguage"
+        static let fastRecognition = "sniperhat.fastRecognition"
         static let visionLanguage = "sniperhat.visionLanguage"
         static let ignoreLineBreaks = "sniperhat.ignoreLineBreaks"
         static let tableDetectionMode = "sniperhat.tableDetectionMode"

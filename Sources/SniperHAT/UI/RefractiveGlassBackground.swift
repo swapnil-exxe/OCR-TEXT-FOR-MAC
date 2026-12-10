@@ -42,6 +42,7 @@ struct RefractiveGlassBackground: NSViewRepresentable {
 
         context.coordinator.theme = colorScheme == .light ? "light" : "dark"
         context.coordinator.shapes = shapes
+        context.coordinator.startPointerMonitor(for: webView)
 
         if let hostURL = Bundle.module.url(forResource: "host", withExtension: "html", subdirectory: "LiquidGlass") {
             let readAccessDir = hostURL.deletingLastPathComponent()
@@ -61,6 +62,7 @@ struct RefractiveGlassBackground: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ webView: NonInteractiveGlassWebView, coordinator: Coordinator) {
+        coordinator.stopPointerMonitor()
         webView.evaluateJavaScript("window.__sniperGlass?.destroy();", completionHandler: nil)
         webView.stopLoading()
         webView.navigationDelegate = nil
@@ -70,6 +72,29 @@ struct RefractiveGlassBackground: NSViewRepresentable {
         var isLoaded = false
         var theme: String = "dark"
         var shapes: [GlassShapeDescriptor] = []
+        private var mouseMonitor: Any?
+
+        func startPointerMonitor(for webView: WKWebView) {
+            stopPointerMonitor()
+            mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self, weak webView] event in
+                guard let self, let webView, self.isLoaded,
+                      let win = webView.window, event.window === win else {
+                    return event
+                }
+                let local = webView.convert(event.locationInWindow, from: nil)
+                let flippedY = webView.bounds.height - local.y
+                let js = "window.__sniperGlass?.set({pointer:{x:\(local.x),y:\(flippedY)}});"
+                webView.evaluateJavaScript(js, completionHandler: nil)
+                return event
+            }
+        }
+
+        func stopPointerMonitor() {
+            if let monitor = mouseMonitor {
+                NSEvent.removeMonitor(monitor)
+                mouseMonitor = nil
+            }
+        }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             isLoaded = true

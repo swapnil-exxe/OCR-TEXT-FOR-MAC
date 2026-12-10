@@ -63,6 +63,7 @@ struct SniperHATTests {
         let cgImage = try #require(rep.cgImage)
         let engine = VisionOCREngine()
         let options = OCROptions(
+            fastRecognition: true,
             automaticLanguageDetection: true,
             recognitionLanguages: ["en-US"],
             customWords: ["SniperHAT"],

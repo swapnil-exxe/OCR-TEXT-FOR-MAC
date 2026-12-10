@@ -7,18 +7,18 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
 
     static func supportedLanguages() -> [String] {
         let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
+        request.recognitionLevel = .fast
         return (try? request.supportedRecognitionLanguages()) ?? ["en-US"]
     }
 
     func recognize(image: CGImage, options: OCROptions) async throws -> OCRResult {
         try await Task.detached(priority: .userInitiated) {
             let textRequest = VNRecognizeTextRequest()
-            textRequest.recognitionLevel = .accurate
-            textRequest.usesLanguageCorrection = true
-            textRequest.automaticallyDetectsLanguage = options.automaticLanguageDetection
+            textRequest.recognitionLevel = options.fastRecognition ? .fast : .accurate
+            textRequest.usesLanguageCorrection = !options.fastRecognition
+            textRequest.automaticallyDetectsLanguage = options.automaticLanguageDetection && !options.fastRecognition
 
-            if !options.automaticLanguageDetection, !options.recognitionLanguages.isEmpty {
+            if (!options.automaticLanguageDetection || options.fastRecognition), !options.recognitionLanguages.isEmpty {
                 textRequest.recognitionLanguages = options.recognitionLanguages
             }
             if !options.customWords.isEmpty {

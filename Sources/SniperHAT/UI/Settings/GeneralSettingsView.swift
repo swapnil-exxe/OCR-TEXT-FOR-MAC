@@ -73,6 +73,11 @@ struct GeneralSettingsView: View {
                     Text("Recognition Language & Formatting")
                         .font(.subheadline.weight(.semibold))
 
+                    Toggle("Fast Recognition (Recommended)", isOn: $settings.fastRecognition)
+                    Text("Uses Apple Vision’s faster mode and skips language correction and automatic language detection during capture. Turn it off if you prefer higher recognition accuracy over speed.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
                     Toggle("Automatic Language Detection", isOn: $settings.automaticLanguageDetection)
 
                     if !settings.automaticLanguageDetection {

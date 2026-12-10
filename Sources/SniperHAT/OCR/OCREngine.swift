@@ -16,6 +16,7 @@ struct OCRResult: Sendable {
 }
 
 struct OCROptions: Sendable {
+    let fastRecognition: Bool
     let automaticLanguageDetection: Bool
     let recognitionLanguages: [String]
     let customWords: [String]
