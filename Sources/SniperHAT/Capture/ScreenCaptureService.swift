@@ -59,6 +59,23 @@ final class ScreenCaptureService: @unchecked Sendable {
         lock.unlock()
     }
 
+    func verifyLiveAccess() async -> Bool {
+        if CGPreflightScreenCaptureAccess() {
+            return true
+        }
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            var map: [CGDirectDisplayID: SCDisplay] = [:]
+            for d in content.displays {
+                map[d.displayID] = d
+            }
+            updateCachedDisplays(map)
+            return true
+        } catch {
+            return false
+        }
+    }
+
     private func resolveDisplay(for displayID: CGDirectDisplayID, forceRefresh: Bool = false) async throws -> SCDisplay {
         if !forceRefresh, let hit = cachedDisplay(for: displayID) {
             return hit
@@ -87,13 +104,11 @@ final class ScreenCaptureService: @unchecked Sendable {
     }
 
     func captureRegion(_ region: SelectedScreenRegion) async throws -> CGImage {
-        guard CGPreflightScreenCaptureAccess() else {
-            throw ScreenCaptureError.permissionDenied
-        }
-
         let display = try await resolveDisplay(for: region.displayID)
         do {
             return try await capture(region: region, on: display)
+        } catch let err as ScreenCaptureError {
+            throw err
         } catch {
             // Retry once with refreshed display cache in case display config changed
             let refreshed = try await resolveDisplay(for: region.displayID, forceRefresh: true)
