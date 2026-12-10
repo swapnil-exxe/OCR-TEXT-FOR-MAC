@@ -15,7 +15,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build SniperHAT.app
+      - name: Compile SniperHAT (release)
+        run: swift build -c release
+
+      - name: Package SniperHAT.app
         run: |
           chmod +x scripts/build_app.sh scripts/generate_icon.swift
           ./scripts/build_app.sh
@@ -59,7 +62,7 @@ jobs:
 
   release:
     needs: [build-macos, build-windows]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: always() && startsWith(github.ref, 'refs/tags/v') && (needs.build-macos.result == 'success' || needs.build-windows.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -78,5 +81,5 @@ jobs:
             - **macOS (Apple Silicon / macOS 14+)**: Download **`SniperHAT.dmg`** below, double-click it, drag **SniperHAT** to **Applications**, and open.
             - **Windows 10/11 (x64)**: Download **`SniperHAT.exe`** below and double-click to run directly.
           files: |
-            artifacts/macos-dmg/SniperHAT.dmg
-            artifacts/windows-exe/SniperHAT.exe
+            artifacts/**/SniperHAT.dmg
+            artifacts/**/SniperHAT.exe
