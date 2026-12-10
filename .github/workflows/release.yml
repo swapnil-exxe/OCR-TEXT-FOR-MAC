@@ -15,10 +15,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build SniperHAT.app & SniperHAT.dmg
+      - name: Build SniperHAT.app
         run: |
           chmod +x scripts/build_app.sh scripts/generate_icon.swift
           ./scripts/build_app.sh
+
+      - name: Create SniperHAT.dmg
+        run: |
           mkdir -p dmg-stage
           cp -R build/SniperHAT.app dmg-stage/
           ln -s /Applications dmg-stage/Applications
