@@ -1,0 +1,104 @@
+import AppKit
+import CoreGraphics
+import Testing
+@testable import SniperHAT
+
+@Suite("SniperHAT Core Tests")
+struct SniperHATTests {
+    @Test("TextFormatter preserves and joins line breaks")
+    func textFormatterProseAndLineBreaks() {
+        let blocks = [
+            OCRTextBlock(text: "Hello", boundingBox: CGRect(x: 0.1, y: 0.8, width: 0.2, height: 0.05), confidence: 0.99),
+            OCRTextBlock(text: "world", boundingBox: CGRect(x: 0.1, y: 0.73, width: 0.2, height: 0.05), confidence: 0.99),
+            OCRTextBlock(text: "Next paragraph", boundingBox: CGRect(x: 0.1, y: 0.55, width: 0.3, height: 0.05), confidence: 0.99)
+        ]
+        let result = OCRResult(rawText: "Hello\nworld\nNext paragraph", blocks: blocks, detectedQRURLs: [], engineName: "Test")
+
+        let preserved = TextFormatter.format(result: result, ignoreLineBreaks: false, tableMode: .plainText)
+        #expect(preserved == "Hello\nworld\nNext paragraph")
+
+        let joined = TextFormatter.format(result: result, ignoreLineBreaks: true, tableMode: .plainText)
+        #expect(joined == "Hello world\n\nNext paragraph")
+    }
+
+    @Test("TextFormatter automatic table detection")
+    func textFormatterAutomaticTableDetection() {
+        let blocks = [
+            OCRTextBlock(text: "Item", boundingBox: CGRect(x: 0.1, y: 0.8, width: 0.1, height: 0.05), confidence: 0.99),
+            OCRTextBlock(text: "Price", boundingBox: CGRect(x: 0.5, y: 0.8, width: 0.1, height: 0.05), confidence: 0.99),
+            OCRTextBlock(text: "Apple", boundingBox: CGRect(x: 0.1, y: 0.7, width: 0.1, height: 0.05), confidence: 0.99),
+            OCRTextBlock(text: "$2.00", boundingBox: CGRect(x: 0.5, y: 0.7, width: 0.1, height: 0.05), confidence: 0.99)
+        ]
+        let result = OCRResult(rawText: "", blocks: blocks, detectedQRURLs: [], engineName: "Test")
+        let formatted = TextFormatter.format(result: result, ignoreLineBreaks: false, tableMode: .automatic)
+        #expect(formatted == "Item\tPrice\nApple\t$2.00")
+    }
+
+    @Test("VisionOCREngine recognizes rendered text locally")
+    func visionOCRLocalRecognition() async throws {
+        let size = NSSize(width: 600, height: 140)
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(size.width),
+            pixelsHigh: Int(size.height),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor.white.setFill()
+        NSRect(origin: .zero, size: size).fill()
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 36, weight: .semibold),
+            .foregroundColor: NSColor.black
+        ]
+        ("SniperHAT Local OCR" as NSString).draw(at: NSPoint(x: 40, y: 48), withAttributes: attrs)
+        NSGraphicsContext.restoreGraphicsState()
+
+        let cgImage = try #require(rep.cgImage)
+        let engine = VisionOCREngine()
+        let options = OCROptions(
+            automaticLanguageDetection: true,
+            recognitionLanguages: ["en-US"],
+            customWords: ["SniperHAT"],
+            detectQRCodes: false
+        )
+        let ocrResult = try await engine.recognize(image: cgImage, options: options)
+        #expect(ocrResult.rawText.contains("SniperHAT"))
+    }
+
+    @MainActor
+    @Test("AutomationService URL scheme builder")
+    func automationURLSchemeBuilder() {
+        #expect(AutomationService.validateURLSchemeTemplate("myapp://open") != nil)
+        #expect(AutomationService.validateURLSchemeTemplate("myapp://open?q={text}") == nil)
+
+        let url = AutomationService.buildURL(
+            from: "myapp://open?q={text}",
+            text: "hello world & more",
+            appendNewLine: true
+        )
+        #expect(url?.absoluteString == "myapp://open?q=hello%20world%20%26%20more%0A")
+    }
+
+    @MainActor
+    @Test("ShortcutService conflict detection")
+    func shortcutConflictDetection() {
+        let combo = KeyCombo(keyCode: 1, modifiers: 4096 | 512)
+        let existing: [ShortcutAction: KeyCombo] = [.captureScreenToClipboard: combo]
+        let conflict = ShortcutService.conflictDescription(
+            for: combo,
+            excluding: .captureClipboardToClipboard,
+            in: existing
+        )
+        #expect(conflict != nil)
+
+        let cmdQ = KeyCombo(keyCode: 12, modifiers: 256)
+        #expect(ShortcutService.isCommonSystemShortcut(cmdQ))
+    }
+}
