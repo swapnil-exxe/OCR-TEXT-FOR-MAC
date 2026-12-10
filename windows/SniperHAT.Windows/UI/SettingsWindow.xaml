@@ -1,0 +1,60 @@
+<Window x:Class="SniperHAT.Windows.UI.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SniperHAT Settings"
+        Width="540"
+        Height="440"
+        WindowStartupLocation="CenterScreen"
+        Background="#FF10141D"
+        Foreground="White"
+        ResizeMode="NoResize">
+    <TabControl Margin="12" Background="#FF141A26" Foreground="White" BorderThickness="0">
+        <TabItem Header="General">
+            <StackPanel Margin="14">
+                <CheckBox x:Name="StartWithWindowsCheck" Content="Start SniperHAT with Windows" Foreground="White" Margin="0,4" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                <CheckBox x:Name="PlaySoundsCheck" Content="Play sound after copying text" Foreground="White" Margin="0,4" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                <CheckBox x:Name="IgnoreLineBreaksCheck" Content="Ignore line breaks (preserve paragraphs)" Foreground="White" Margin="0,4" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+
+                <TextBlock Text="Table Detection" Margin="0,12,0,4" Foreground="#B8C4D8"/>
+                <ComboBox x:Name="TableModeBox" SelectionChanged="OnSettingChanged" Width="260" HorizontalAlignment="Left"/>
+
+                <TextBlock Text="OCR Language" Margin="0,12,0,4" Foreground="#B8C4D8"/>
+                <ComboBox x:Name="LanguageBox" SelectionChanged="OnSettingChanged" Width="260" HorizontalAlignment="Left"/>
+
+                <TextBlock Text="Watch Mode Behavior" Margin="0,12,0,4" Foreground="#B8C4D8"/>
+                <ComboBox x:Name="WatchBehaviorBox" SelectionChanged="OnSettingChanged" Width="260" HorizontalAlignment="Left"/>
+
+                <TextBlock Text="Global Shortcut: Ctrl + Shift + S" Margin="0,14,0,0" Foreground="#38C6F8" FontWeight="SemiBold"/>
+            </StackPanel>
+        </TabItem>
+
+        <TabItem Header="Automation">
+            <StackPanel Margin="14">
+                <CheckBox x:Name="OpenUrlsCheck" Content="Open URLs detected in recognized text" Foreground="White" Margin="0,4" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                <TextBlock Text="Trigger URL Scheme ({text} placeholder)" Margin="0,14,0,4" Foreground="#B8C4D8"/>
+                <TextBox x:Name="UrlSchemeBox" TextChanged="OnSettingChanged" Padding="6" Background="#FF1C2333" Foreground="White" BorderBrush="#40FFFFFF"/>
+                <TextBlock Text="Example: myapp://capture?text={text}" Margin="0,6,0,0" Foreground="#8896AC" FontSize="11"/>
+            </StackPanel>
+        </TabItem>
+
+        <TabItem Header="History">
+            <DockPanel Margin="14">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                    <CheckBox x:Name="HistoryEnabledCheck" Content="Enable local text-only history" Foreground="White" VerticalAlignment="Center" Checked="OnHistoryToggleChanged" Unchecked="OnHistoryToggleChanged"/>
+                    <Button Content="Delete History" DockPanel.Dock="Right" Padding="10,4" Click="OnClearHistory"/>
+                </DockPanel>
+                <ListBox x:Name="HistoryList" Background="#FF1C2333" Foreground="White" BorderBrush="#30FFFFFF" MouseDoubleClick="OnHistoryDoubleClick"/>
+            </DockPanel>
+        </TabItem>
+
+        <TabItem Header="About">
+            <StackPanel Margin="18">
+                <TextBlock Text="SniperHAT for Windows" FontSize="20" FontWeight="Bold" Foreground="White"/>
+                <TextBlock Text="Version 1.0.0 — Local Screen &amp; Clipboard OCR (Windows.Media.Ocr)" Foreground="#B8C4D8" Margin="0,4,0,12"/>
+                <TextBlock Text="Created by Swapnil (@swapnil-exxe)" FontWeight="SemiBold" Foreground="#38C6F8"/>
+                <TextBlock Text="Copyright © 2026 Swapnil. All rights reserved." Foreground="#B8C4D8" Margin="0,2,0,12"/>
+                <Button Content="Open GitHub Repository" Width="190" HorizontalAlignment="Left" Padding="10,6" Click="OnOpenRepo"/>
+            </StackPanel>
+        </TabItem>
+    </TabControl>
+</Window>

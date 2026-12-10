@@ -117,9 +117,14 @@ Immediate Clipboard Write (ClipboardService) ──► Floating HUD (HUDToastVie
 
 ## Download, Build & Run
 
-### macOS (Available Now — macOS 14.0+)
-- **GitHub Releases**: [Download latest macOS release](https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC/releases)
-- **Build from Source** (requires Swift 6+ / Xcode Command Line Tools):
+### Download Prebuilt Apps (macOS & Windows)
+Visit the **[GitHub Releases page](https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC/releases)** to download:
+- **macOS (Apple Silicon)**: `SniperHAT-macOS-arm64.zip` → unzip and move `SniperHAT.app` to `/Applications`
+- **Windows 10/11 (x64)**: `SniperHAT-Windows-x64.zip` → unzip and run `SniperHAT.exe`
+
+*(Automated builds are produced by [`.github/workflows/release.yml`](.github/workflows/release.yml) on release tags `v*`.)*
+
+### Build from Source — macOS (macOS 14.0+, Swift 6+)
 
 ```bash
 git clone https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC.git
@@ -130,8 +135,17 @@ open build/SniperHAT.app
 
 - **Grant Permission**: On first capture, enable **SniperHAT** in `System Settings → Privacy & Security → Screen & System Audio Recording` and click **Quit & Reopen** if prompted.
 
-### Windows Support (Planned / Not Yet Built)
-SniperHAT v1.0.0 is built specifically for **macOS** using Apple-only frameworks (`AppKit`, `SwiftUI`, `ScreenCaptureKit`, `Apple Vision`, `Carbon`). A Windows version is not included in this repository yet and would require a separate native Windows implementation (e.g., WinUI 3 / C# with `Windows.Graphics.Capture` and `Windows.Media.Ocr`).
+### Build from Source — Windows (Windows 10/11, .NET 8 SDK)
+
+```powershell
+git clone https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC.git
+cd OCR-TEXT-FOR-MAC
+dotnet publish windows\SniperHAT.Windows\SniperHAT.Windows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o dist-win
+.\dist-win\SniperHAT.exe
+```
+
+- **Windows OCR**: Uses built-in `Windows.Media.Ocr` locally (no cloud calls, no extra runtime needed when published self-contained).
+- **Windows Tray & Shortcut**: Runs in the system tray with `Ctrl + Shift + S` global shortcut, multi-monitor selection, clipboard OCR, Watch Mode, History, and `{text}` URL automation.
 
 ---
 
