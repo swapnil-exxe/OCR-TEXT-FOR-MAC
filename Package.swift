@@ -15,6 +15,7 @@ let package = Package(
             path: "Sources/SniperHAT",
             resources: [
                 .copy("Resources/LiquidGlass"),
+                .process("Resources/capture_success.mp3"),
                 .process("Resources/README.txt")
             ],
             swiftSettings: [

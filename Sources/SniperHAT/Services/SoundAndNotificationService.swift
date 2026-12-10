@@ -6,10 +6,22 @@ import Foundation
 final class SoundAndNotificationService {
     static let shared = SoundAndNotificationService()
 
+    private lazy var captureSuccessSound: NSSound? = {
+        guard let url = Bundle.module.url(forResource: "capture_success", withExtension: "mp3") else {
+            return nil
+        }
+        return NSSound(contentsOf: url, byReference: true)
+    }()
+
     private init() {}
 
     func playSuccessSoundIfEnabled() {
         guard AppSettings.shared.playSounds else { return }
+        if let sound = captureSuccessSound {
+            sound.stop()
+            sound.play()
+            return
+        }
         if NSSound(named: "Glass")?.play() != true {
             NSSound.beep()
         }
