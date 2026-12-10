@@ -32,7 +32,14 @@ if [ -d "$BUNDLE_PATH" ]; then
     cp -R "$BUNDLE_PATH" "$RESOURCES_DIR/"
 fi
 
-# Ad-hoc sign so macOS TCC / Screen Recording remembers the app identity consistently
-codesign --force --deep --sign - "$APP_DIR"
+# Use configured SIGNING_IDENTITY, or first available Keychain identity, or ad-hoc (-)
+IDENTITY="${SIGNING_IDENTITY:-}"
+if [ -z "$IDENTITY" ]; then
+    IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/1\)/{print $2; exit}')"
+fi
+if [ -z "$IDENTITY" ]; then
+    IDENTITY="-"
+fi
+codesign --force --deep --sign "$IDENTITY" "$APP_DIR"
 
 echo "Built $APP_DIR"

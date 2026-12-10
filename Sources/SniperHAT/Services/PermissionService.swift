@@ -9,7 +9,6 @@ final class PermissionService: ObservableObject {
     static let shared = PermissionService()
 
     @Published private(set) var hasScreenRecordingPermission: Bool = CGPreflightScreenCaptureAccess()
-    private var hasRequestedPromptThisSession = false
     private var activeObserver: NSObjectProtocol?
 
     private init() {
@@ -27,28 +26,6 @@ final class PermissionService: ObservableObject {
     @discardableResult
     func refreshStatus() -> Bool {
         let granted = CGPreflightScreenCaptureAccess()
-        hasScreenRecordingPermission = granted
-        return granted
-    }
-
-    @discardableResult
-    func requestScreenRecordingPermissionIfNeeded() -> Bool {
-        if refreshStatus() {
-            return true
-        }
-        guard !hasRequestedPromptThisSession else {
-            return false
-        }
-        hasRequestedPromptThisSession = true
-        let granted = CGRequestScreenCaptureAccess()
-        hasScreenRecordingPermission = granted
-        return granted
-    }
-
-    @discardableResult
-    func requestScreenRecordingPermission() -> Bool {
-        hasRequestedPromptThisSession = true
-        let granted = CGRequestScreenCaptureAccess()
         hasScreenRecordingPermission = granted
         return granted
     }

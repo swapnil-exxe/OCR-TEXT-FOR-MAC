@@ -22,6 +22,7 @@ struct PermissionGuideView: View {
                         Text("SniperHAT captures only the region you select and processes text locally on your Mac.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 
