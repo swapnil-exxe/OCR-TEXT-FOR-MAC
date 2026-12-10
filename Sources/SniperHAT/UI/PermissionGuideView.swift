@@ -20,10 +20,13 @@ struct PermissionGuideView: View {
             }
 
             GlassSectionCard {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     Label("1. Click Open Screen Recording Settings below.", systemImage: "1.circle.fill")
-                    Label("2. Enable SniperHAT in System Settings → Privacy & Security → Screen Recording.", systemImage: "2.circle.fill")
-                    Label("3. If macOS prompts you to quit and reopen, reopen SniperHAT and try again.", systemImage: "3.circle.fill")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Label("2. If SniperHAT is already toggled ON from an earlier build, remove it with (-) or toggle it OFF and back ON.", systemImage: "2.circle.fill")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Label("3. Quit & Reopen SniperHAT when macOS prompts, then try capturing again.", systemImage: "3.circle.fill")
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .font(.callout)
             }
@@ -49,6 +52,6 @@ struct PermissionGuideView: View {
             }
         }
         .padding(20)
-        .frame(width: 480)
+        .frame(width: 520)
     }
 }
