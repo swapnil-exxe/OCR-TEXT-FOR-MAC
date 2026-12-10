@@ -44,6 +44,10 @@ final class AutomationService: ObservableObject {
         guard trimmed.contains("://") || trimmed.contains(":") else {
             return "Enter a valid URL scheme such as myapp://capture?text={text}"
         }
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("javascript:") || lower.hasPrefix("data:") || lower.hasPrefix("vbscript:") {
+            return "Unsupported URL scheme."
+        }
         guard trimmed.contains("{text}") else {
             return "Include {text} where the captured text should be inserted."
         }

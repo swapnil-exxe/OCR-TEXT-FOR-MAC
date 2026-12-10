@@ -77,6 +77,10 @@ struct RefractiveGlassBackground: NSViewRepresentable {
         private var lastPointer: CGPoint = .zero
         private var isPaused = false
 
+        deinit {
+            stopMonitors()
+        }
+
         func startMonitors(for webView: WKWebView) {
             stopMonitors()
             mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self, weak webView] event in
