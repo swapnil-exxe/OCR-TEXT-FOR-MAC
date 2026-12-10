@@ -27,17 +27,17 @@ struct PermissionGuideView: View {
 
                 GlassSectionCard {
                     VStack(alignment: .leading, spacing: 10) {
-                        Label("1. Click Open Screen Recording Settings below.", systemImage: "1.circle.fill")
+                        Label("1. Click Open Screen Recording Settings below and enable SniperHAT.", systemImage: "1.circle.fill")
                             .fixedSize(horizontal: false, vertical: true)
-                        Label("2. If SniperHAT is already toggled ON from an earlier build, remove it with (-) or toggle it OFF and back ON.", systemImage: "2.circle.fill")
+                        Label("2. If macOS already shows SniperHAT enabled from an earlier build, remove it with (-) and toggle it back on.", systemImage: "2.circle.fill")
                             .fixedSize(horizontal: false, vertical: true)
-                        Label("3. Quit & Reopen SniperHAT when macOS prompts, then try capturing again.", systemImage: "3.circle.fill")
+                        Label("3. Click Quit & Reopen below if macOS requires a restart for the permission to take effect.", systemImage: "3.circle.fill")
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .font(.callout)
                 }
 
-                HStack {
+                HStack(spacing: 8) {
                     if permissions.hasScreenRecordingPermission {
                         Label("Permission Granted", systemImage: "checkmark.seal.fill")
                             .foregroundStyle(.green)
@@ -48,8 +48,10 @@ struct PermissionGuideView: View {
                         }
                     }
                     Spacer()
-                    Button("Open Screen Recording Settings") {
-                        permissions.requestScreenRecordingPermission()
+                    Button("Quit & Reopen") {
+                        relaunchApp()
+                    }
+                    Button("Open Settings") {
                         permissions.openScreenRecordingSettings()
                     }
                     .buttonStyle(.borderedProminent)
@@ -59,6 +61,15 @@ struct PermissionGuideView: View {
             }
             .padding(20)
         }
-        .frame(width: 520)
+        .frame(width: 540)
+    }
+
+    private func relaunchApp() {
+        let appURL = Bundle.main.bundleURL
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        task.arguments = ["-n", appURL.path]
+        try? task.run()
+        NSApp.terminate(nil)
     }
 }

@@ -62,8 +62,7 @@ final class ScreenCaptureService: @unchecked Sendable {
         do {
             content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         } catch {
-            let nsError = error as NSError
-            if nsError.domain == SCStreamErrorDomain || !CGPreflightScreenCaptureAccess() {
+            if PermissionService.isPermissionDeniedError(error) {
                 throw ScreenCaptureError.permissionDenied
             }
             throw ScreenCaptureError.captureFailed(error.localizedDescription)
@@ -113,7 +112,7 @@ final class ScreenCaptureService: @unchecked Sendable {
                 configuration: config
             )
         } catch {
-            if !CGPreflightScreenCaptureAccess() {
+            if PermissionService.isPermissionDeniedError(error) {
                 throw ScreenCaptureError.permissionDenied
             }
             throw ScreenCaptureError.captureFailed(error.localizedDescription)
