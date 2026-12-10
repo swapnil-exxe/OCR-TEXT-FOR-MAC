@@ -79,8 +79,9 @@ struct GeneralSettingsView: View {
                         .foregroundStyle(.secondary)
 
                     Toggle("Automatic Language Detection", isOn: $settings.automaticLanguageDetection)
+                        .disabled(settings.fastRecognition)
 
-                    if !settings.automaticLanguageDetection {
+                    if settings.fastRecognition || !settings.automaticLanguageDetection {
                         Picker("Primary Language", selection: $settings.selectedVisionLanguage) {
                             ForEach(visionLanguages, id: \.self) { code in
                                 Text(Locale.current.localizedString(forIdentifier: code) ?? code)

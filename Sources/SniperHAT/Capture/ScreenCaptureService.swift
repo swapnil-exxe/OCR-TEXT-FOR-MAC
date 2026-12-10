@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import ScreenCaptureKit
@@ -20,9 +21,41 @@ enum ScreenCaptureError: LocalizedError {
 }
 
 final class ScreenCaptureService: @unchecked Sendable {
-    func captureRegion(_ region: SelectedScreenRegion) async throws -> CGImage {
-        guard CGPreflightScreenCaptureAccess() else {
-            throw ScreenCaptureError.permissionDenied
+    private let lock = NSLock()
+    private var cachedDisplays: [CGDirectDisplayID: SCDisplay] = [:]
+    private var screenObserver: NSObjectProtocol?
+
+    init() {
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.invalidateDisplayCache()
+        }
+    }
+
+    deinit {
+        if let screenObserver {
+            NotificationCenter.default.removeObserver(screenObserver)
+        }
+    }
+
+    func invalidateDisplayCache() {
+        lock.lock()
+        cachedDisplays.removeAll()
+        lock.unlock()
+    }
+
+    private func cachedDisplay(for displayID: CGDirectDisplayID) -> SCDisplay? {
+        lock.lock()
+        defer { lock.unlock() }
+        return cachedDisplays[displayID]
+    }
+
+    private func resolveDisplay(for displayID: CGDirectDisplayID, forceRefresh: Bool = false) async throws -> SCDisplay {
+        if !forceRefresh, let hit = cachedDisplay(for: displayID) {
+            return hit
         }
 
         let content: SCShareableContent
@@ -36,10 +69,36 @@ final class ScreenCaptureService: @unchecked Sendable {
             throw ScreenCaptureError.captureFailed(error.localizedDescription)
         }
 
-        guard let display = content.displays.first(where: { $0.displayID == region.displayID }) else {
+        var map: [CGDirectDisplayID: SCDisplay] = [:]
+        for d in content.displays {
+            map[d.displayID] = d
+        }
+        lock.lock()
+        cachedDisplays = map
+        lock.unlock()
+
+        guard let display = map[displayID] else {
             throw ScreenCaptureError.displayNotFound
         }
+        return display
+    }
 
+    func captureRegion(_ region: SelectedScreenRegion) async throws -> CGImage {
+        guard CGPreflightScreenCaptureAccess() else {
+            throw ScreenCaptureError.permissionDenied
+        }
+
+        let display = try await resolveDisplay(for: region.displayID)
+        do {
+            return try await capture(region: region, on: display)
+        } catch {
+            // Retry once with refreshed display cache in case display config changed
+            let refreshed = try await resolveDisplay(for: region.displayID, forceRefresh: true)
+            return try await capture(region: region, on: refreshed)
+        }
+    }
+
+    private func capture(region: SelectedScreenRegion, on display: SCDisplay) async throws -> CGImage {
         let filter = SCContentFilter(display: display, excludingWindows: [])
         let config = SCStreamConfiguration()
         config.sourceRect = region.displayLocalTopLeftRect

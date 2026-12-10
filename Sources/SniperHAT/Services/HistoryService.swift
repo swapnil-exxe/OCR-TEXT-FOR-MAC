@@ -19,10 +19,10 @@ final class HistoryService: ObservableObject {
     private init() {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let dir = appSupport.appendingPathComponent("SniperHAT", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         self.storageURL = dir.appendingPathComponent("history.json")
 
         if AppSettings.shared.historyEnabled {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             load()
         }
     }
@@ -74,8 +74,10 @@ final class HistoryService: ObservableObject {
     }
 
     private func save() {
-        guard AppSettings.shared.historyEnabled,
-              let data = try? JSONEncoder().encode(items) else { return }
+        guard AppSettings.shared.historyEnabled else { return }
+        let dir = storageURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        guard let data = try? JSONEncoder().encode(items) else { return }
         try? data.write(to: storageURL, options: .atomic)
     }
 }

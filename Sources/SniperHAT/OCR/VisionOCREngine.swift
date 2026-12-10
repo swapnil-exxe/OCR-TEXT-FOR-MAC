@@ -5,10 +5,14 @@ import Vision
 final class VisionOCREngine: OCREngine, @unchecked Sendable {
     let name = "Apple Vision"
 
-    static func supportedLanguages() -> [String] {
+    private static let cachedLanguages: [String] = {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .fast
         return (try? request.supportedRecognitionLanguages()) ?? ["en-US"]
+    }()
+
+    static func supportedLanguages() -> [String] {
+        cachedLanguages
     }
 
     func recognize(image: CGImage, options: OCROptions) async throws -> OCRResult {
