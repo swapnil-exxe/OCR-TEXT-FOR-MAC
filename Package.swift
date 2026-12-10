@@ -14,7 +14,8 @@ let package = Package(
             name: "SniperHAT",
             path: "Sources/SniperHAT",
             resources: [
-                .process("Resources")
+                .copy("Resources/LiquidGlass"),
+                .process("Resources/README.txt")
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
@@ -27,7 +28,8 @@ let package = Package(
                 .linkedFramework("Carbon"),
                 .linkedFramework("ServiceManagement"),
                 .linkedFramework("UserNotifications"),
-                .linkedFramework("CoreImage")
+                .linkedFramework("CoreImage"),
+                .linkedFramework("WebKit")
             ]
         ),
         .testTarget(

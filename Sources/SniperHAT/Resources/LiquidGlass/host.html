@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #glass-host {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+  <div id="glass-host"></div>
+  <script type="module">
+    import { createLiquidGlass } from './liquid-glass.js';
+
+    const host = document.getElementById('glass-host');
+    const glass = createLiquidGlass(host, {
+      rimWidth: 38,
+      bend: 1.4,
+      dispersion: 0.22,
+      zoom: 1.06,
+      highlight: 0.9,
+      theme: window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark',
+      shapes: []
+    });
+
+    window.__sniperGlass = glass;
+  </script>
+</body>
+</html>
