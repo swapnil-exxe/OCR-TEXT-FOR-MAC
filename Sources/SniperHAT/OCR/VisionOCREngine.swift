@@ -36,9 +36,9 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
 
             var blocks = primaryBlocks
 
-            // Fallback 1: Accurate + automatic language detection (rescues non-Latin scripts
-            // like Marathi/Devanagari, Japanese, etc., and low-confidence fast misses).
-            if blocks.isEmpty || (options.fastRecognition && blocks.allSatisfy { $0.confidence < 0.35 }) {
+            // Fallback 1: Accurate + automatic language detection when primary pass is empty
+            // or has low confidence (e.g. blurry/low-quality image, small text, or non-Latin scripts).
+            if blocks.isEmpty || (options.fastRecognition && Self.hasLowConfidence(blocks, threshold: 0.72)) {
                 let (accurateBlocks, _) = try Self.performPass(
                     on: image,
                     recognitionLevel: .accurate,
@@ -48,16 +48,18 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
                     customWords: options.customWords,
                     detectQRCodes: false
                 )
-                if !accurateBlocks.isEmpty {
+                if !accurateBlocks.isEmpty &&
+                    (blocks.isEmpty || Self.averageConfidence(accurateBlocks) >= Self.averageConfidence(blocks) - 0.05) {
                     blocks = accurateBlocks
                 }
             }
 
-            // Fallback 2: Padded + upscaled original WITHOUT language correction
-            // (rescues tight crops, single names/proper nouns, and stylized display fonts).
-            if blocks.isEmpty, let padded = Self.padAndUpscale(CIImage(cgImage: image), sourceWidth: image.width, sourceHeight: image.height) {
-                let (paddedBlocks, _) = try Self.performPass(
-                    on: padded,
+            // Fallback 2: Padded + Lanczos-upscaled + Unsharp-Masked pass for low-quality,
+            // blurry, pixelated, or tightly cropped text (helps distinguish E/F, O/0, dots, names).
+            if blocks.isEmpty || Self.hasLowConfidence(blocks, threshold: 0.72),
+               let enhanced = Self.upscaleAndSharpenForLowQuality(image) {
+                let (enhancedBlocks, _) = try Self.performPass(
+                    on: enhanced,
                     recognitionLevel: .accurate,
                     usesLanguageCorrection: false,
                     automaticallyDetectsLanguage: true,
@@ -65,8 +67,9 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
                     customWords: options.customWords,
                     detectQRCodes: false
                 )
-                if !paddedBlocks.isEmpty {
-                    blocks = paddedBlocks
+                if !enhancedBlocks.isEmpty &&
+                    (blocks.isEmpty || Self.averageConfidence(enhancedBlocks) > Self.averageConfidence(blocks)) {
+                    blocks = enhancedBlocks
                 }
             }
 
@@ -180,10 +183,36 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
         return (blocks, qrURLs)
     }
 
-    private static func padAndUpscale(_ input: CIImage, sourceWidth: Int, sourceHeight: Int) -> CGImage? {
-        let base = padImage(input, padding: 48)
-        let scaled = upscaleIfNeeded(base, sourceWidth: sourceWidth, sourceHeight: sourceHeight)
-        return sharedCIContext.createCGImage(scaled, from: scaled.extent)
+    private static func hasLowConfidence(_ blocks: [OCRTextBlock], threshold: Float) -> Bool {
+        guard !blocks.isEmpty else { return true }
+        return averageConfidence(blocks) < threshold || blocks.contains { $0.confidence < 0.55 }
+    }
+
+    private static func averageConfidence(_ blocks: [OCRTextBlock]) -> Float {
+        guard !blocks.isEmpty else { return 0 }
+        let total = blocks.reduce(Float(0)) { $0 + $1.confidence }
+        return total / Float(blocks.count)
+    }
+
+    private static func upscaleAndSharpenForLowQuality(_ image: CGImage) -> CGImage? {
+        let raw = CIImage(cgImage: image)
+        var current = upscaleIfNeeded(padImage(raw, padding: 48), sourceWidth: image.width, sourceHeight: image.height)
+
+        // Unsharp mask restores crisp character edges (helps distinguish E/F, O/0, dots)
+        if let unsharp = CIFilter(name: "CIUnsharpMask") {
+            unsharp.setValue(current, forKey: kCIInputImageKey)
+            unsharp.setValue(1.5, forKey: kCIInputRadiusKey)
+            unsharp.setValue(0.65, forKey: kCIInputIntensityKey)
+            if let output = unsharp.outputImage {
+                current = output
+            }
+        }
+
+        if let contrast = applyColorAndSharpen(current, saturation: 1.0, contrast: 1.18, brightness: 0.0, sharpness: 0.5) {
+            current = contrast
+        }
+
+        return sharedCIContext.createCGImage(current, from: current.extent)
     }
 
     private static func wallpaperEnhancementVariants(for image: CGImage) -> [CGImage] {
