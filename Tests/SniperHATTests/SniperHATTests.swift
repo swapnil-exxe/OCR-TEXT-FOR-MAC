@@ -102,4 +102,74 @@ struct SniperHATTests {
         let cmdQ = KeyCombo(keyCode: 12, modifiers: 256)
         #expect(ShortcutService.isCommonSystemShortcut(cmdQ))
     }
+
+    @Test("VisionOCREngine falls back for dark wallpaper and non-English text in fast mode")
+    func visionOCRFallbackForWallpaperAndMultilingual() async throws {
+        // 1. Dark gradient wallpaper with subtle light-gray text
+        let wallSize = NSSize(width: 640, height: 180)
+        let wallRep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(wallSize.width),
+            pixelsHigh: Int(wallSize.height),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: wallRep)
+        let gradient = NSGradient(colors: [
+            NSColor(calibratedRed: 0.08, green: 0.12, blue: 0.25, alpha: 1),
+            NSColor(calibratedRed: 0.18, green: 0.10, blue: 0.28, alpha: 1)
+        ])!
+        gradient.draw(in: NSRect(origin: .zero, size: wallSize), angle: 35)
+        let wallAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 28, weight: .medium),
+            .foregroundColor: NSColor(white: 0.72, alpha: 0.85)
+        ]
+        ("Wallpaper Text 2026" as NSString).draw(at: NSPoint(x: 40, y: 70), withAttributes: wallAttrs)
+        NSGraphicsContext.restoreGraphicsState()
+
+        let engine = VisionOCREngine()
+        let fastOptions = OCROptions(
+            fastRecognition: true,
+            automaticLanguageDetection: true,
+            recognitionLanguages: ["en-US"],
+            customWords: [],
+            detectQRCodes: false
+        )
+        let wallResult = try await engine.recognize(image: try #require(wallRep.cgImage), options: fastOptions)
+        #expect(wallResult.rawText.localizedCaseInsensitiveContains("Wallpaper"))
+
+        // 2. Non-English (Japanese) text while fast mode is enabled with en-US selected
+        let jpSize = NSSize(width: 520, height: 140)
+        let jpRep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(jpSize.width),
+            pixelsHigh: Int(jpSize.height),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: jpRep)
+        NSColor.white.setFill()
+        NSRect(origin: .zero, size: jpSize).fill()
+        let jpAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 38, weight: .regular),
+            .foregroundColor: NSColor.black
+        ]
+        ("東京テスト" as NSString).draw(at: NSPoint(x: 40, y: 46), withAttributes: jpAttrs)
+        NSGraphicsContext.restoreGraphicsState()
+
+        let jpResult = try await engine.recognize(image: try #require(jpRep.cgImage), options: fastOptions)
+        #expect(!jpResult.rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
 }
