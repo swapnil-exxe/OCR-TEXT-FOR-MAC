@@ -36,9 +36,8 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
 
             var blocks = primaryBlocks
 
-            // Fallback 1: If fast mode returned no text (or only very low-confidence noise),
-            // retry with Accurate + automatic language detection so non-Latin scripts
-            // (e.g. Japanese, Marathi/Devanagari, etc.) and stylized text are recognized.
+            // Fallback 1: Accurate + automatic language detection (rescues non-Latin scripts
+            // like Marathi/Devanagari, Japanese, etc., and low-confidence fast misses).
             if blocks.isEmpty || (options.fastRecognition && blocks.allSatisfy { $0.confidence < 0.35 }) {
                 let (accurateBlocks, _) = try Self.performPass(
                     on: image,
@@ -54,20 +53,40 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
                 }
             }
 
-            // Fallback 2: If still empty (e.g., low-contrast text over a busy/dark wallpaper
-            // or very small text), enhance contrast, sharpen, and upscale 2x before retrying.
-            if blocks.isEmpty, let enhanced = Self.enhanceForWallpaperText(image) {
-                let (enhancedBlocks, _) = try Self.performPass(
-                    on: enhanced,
+            // Fallback 2: Padded + upscaled original WITHOUT language correction
+            // (rescues tight crops, single names/proper nouns, and stylized display fonts).
+            if blocks.isEmpty, let padded = Self.padAndUpscale(CIImage(cgImage: image), sourceWidth: image.width, sourceHeight: image.height) {
+                let (paddedBlocks, _) = try Self.performPass(
+                    on: padded,
                     recognitionLevel: .accurate,
-                    usesLanguageCorrection: true,
+                    usesLanguageCorrection: false,
                     automaticallyDetectsLanguage: true,
                     recognitionLanguages: [],
                     customWords: options.customWords,
                     detectQRCodes: false
                 )
-                if !enhancedBlocks.isEmpty {
-                    blocks = enhancedBlocks
+                if !paddedBlocks.isEmpty {
+                    blocks = paddedBlocks
+                }
+            }
+
+            // Fallback 3–6: Multi-variant CoreImage preprocessing for wallpaper text,
+            // light-on-dark, dark-on-colored, and low-contrast stylized fonts.
+            if blocks.isEmpty {
+                for variant in Self.wallpaperEnhancementVariants(for: image) {
+                    let (variantBlocks, _) = try Self.performPass(
+                        on: variant,
+                        recognitionLevel: .accurate,
+                        usesLanguageCorrection: false,
+                        automaticallyDetectsLanguage: true,
+                        recognitionLanguages: [],
+                        customWords: options.customWords,
+                        detectQRCodes: false
+                    )
+                    if !variantBlocks.isEmpty {
+                        blocks = variantBlocks
+                        break
+                    }
                 }
             }
 
@@ -95,6 +114,7 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
         textRequest.recognitionLevel = recognitionLevel
         textRequest.usesLanguageCorrection = usesLanguageCorrection
         textRequest.automaticallyDetectsLanguage = automaticallyDetectsLanguage
+        textRequest.minimumTextHeight = 0.0
 
         if !automaticallyDetectsLanguage, !recognitionLanguages.isEmpty {
             textRequest.recognitionLanguages = recognitionLanguages
@@ -161,38 +181,88 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
         return (blocks, qrURLs)
     }
 
-    private static func enhanceForWallpaperText(_ image: CGImage) -> CGImage? {
-        var ciImage = CIImage(cgImage: image)
+    private static func padAndUpscale(_ input: CIImage, sourceWidth: Int, sourceHeight: Int) -> CGImage? {
+        let base = padImage(input, padding: 48)
+        let scaled = upscaleIfNeeded(base, sourceWidth: sourceWidth, sourceHeight: sourceHeight)
+        return sharedCIContext.createCGImage(scaled, from: scaled.extent)
+    }
 
-        // Upscale smaller selections so tiny or thin wallpaper text has enough pixel height
-        if image.width < 1400 && image.height < 900 {
-            if let scaleFilter = CIFilter(name: "CILanczosScaleTransform") {
-                scaleFilter.setValue(ciImage, forKey: kCIInputImageKey)
-                scaleFilter.setValue(2.0, forKey: kCIInputScaleKey)
-                scaleFilter.setValue(1.0, forKey: kCIInputAspectRatioKey)
-                if let output = scaleFilter.outputImage {
-                    ciImage = output
-                }
+    private static func wallpaperEnhancementVariants(for image: CGImage) -> [CGImage] {
+        let raw = CIImage(cgImage: image)
+        let base = upscaleIfNeeded(padImage(raw, padding: 48), sourceWidth: image.width, sourceHeight: image.height)
+
+        var results: [CGImage] = []
+
+        // Variant 1: High-contrast grayscale + sharpen (dark text on textured/colored wallpaper)
+        if let gray1 = applyColorAndSharpen(base, saturation: 0.0, contrast: 2.2, brightness: 0.0, sharpness: 0.8) {
+            if let cg1 = sharedCIContext.createCGImage(gray1, from: gray1.extent) {
+                results.append(cg1)
+            }
+            // Variant 2: Inverted high-contrast grayscale (light/white text on dark/colorful wallpaper)
+            if let inv1 = invert(gray1), let cg2 = sharedCIContext.createCGImage(inv1, from: inv1.extent) {
+                results.append(cg2)
             }
         }
 
-        if let contrastFilter = CIFilter(name: "CIColorControls") {
-            contrastFilter.setValue(ciImage, forKey: kCIInputImageKey)
-            contrastFilter.setValue(1.4, forKey: kCIInputContrastKey)
-            contrastFilter.setValue(0.05, forKey: kCIInputBrightnessKey)
-            if let output = contrastFilter.outputImage {
-                ciImage = output
+        // Variant 3: Strong B&W contrast boost (subtle/low-contrast or stylized display fonts)
+        if let gray2 = applyColorAndSharpen(base, saturation: 0.0, contrast: 4.0, brightness: 0.0, sharpness: 1.0) {
+            if let cg3 = sharedCIContext.createCGImage(gray2, from: gray2.extent) {
+                results.append(cg3)
+            }
+            // Variant 4: Inverted strong B&W contrast boost
+            if let inv2 = invert(gray2), let cg4 = sharedCIContext.createCGImage(inv2, from: inv2.extent) {
+                results.append(cg4)
             }
         }
 
+        return results
+    }
+
+    private static func padImage(_ image: CIImage, padding: CGFloat) -> CIImage {
+        let targetExtent = image.extent.insetBy(dx: -padding, dy: -padding)
+        return image.clampedToExtent().cropped(to: targetExtent)
+    }
+
+    private static func upscaleIfNeeded(_ image: CIImage, sourceWidth: Int, sourceHeight: Int) -> CIImage {
+        guard sourceWidth < 1400 && sourceHeight < 900 else { return image }
+        let scale: Double = (sourceWidth < 500 || sourceHeight < 200) ? 2.5 : 2.0
+        guard let scaleFilter = CIFilter(name: "CILanczosScaleTransform") else { return image }
+        scaleFilter.setValue(image, forKey: kCIInputImageKey)
+        scaleFilter.setValue(scale, forKey: kCIInputScaleKey)
+        scaleFilter.setValue(1.0, forKey: kCIInputAspectRatioKey)
+        return scaleFilter.outputImage ?? image
+    }
+
+    private static func applyColorAndSharpen(
+        _ image: CIImage,
+        saturation: Double,
+        contrast: Double,
+        brightness: Double,
+        sharpness: Double
+    ) -> CIImage? {
+        var current = image
+        if let colorFilter = CIFilter(name: "CIColorControls") {
+            colorFilter.setValue(current, forKey: kCIInputImageKey)
+            colorFilter.setValue(saturation, forKey: kCIInputSaturationKey)
+            colorFilter.setValue(contrast, forKey: kCIInputContrastKey)
+            colorFilter.setValue(brightness, forKey: kCIInputBrightnessKey)
+            if let output = colorFilter.outputImage {
+                current = output
+            }
+        }
         if let sharpenFilter = CIFilter(name: "CISharpenLuminance") {
-            sharpenFilter.setValue(ciImage, forKey: kCIInputImageKey)
-            sharpenFilter.setValue(0.6, forKey: kCIInputSharpnessKey)
+            sharpenFilter.setValue(current, forKey: kCIInputImageKey)
+            sharpenFilter.setValue(sharpness, forKey: kCIInputSharpnessKey)
             if let output = sharpenFilter.outputImage {
-                ciImage = output
+                current = output
             }
         }
+        return current
+    }
 
-        return sharedCIContext.createCGImage(ciImage, from: ciImage.extent)
+    private static func invert(_ image: CIImage) -> CIImage? {
+        guard let invertFilter = CIFilter(name: "CIColorInvert") else { return nil }
+        invertFilter.setValue(image, forKey: kCIInputImageKey)
+        return invertFilter.outputImage
     }
 }

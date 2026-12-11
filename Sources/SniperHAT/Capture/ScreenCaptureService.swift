@@ -23,6 +23,7 @@ enum ScreenCaptureError: LocalizedError {
 final class ScreenCaptureService: @unchecked Sendable {
     private let lock = NSLock()
     private var cachedDisplays: [CGDirectDisplayID: SCDisplay] = [:]
+    private var cachedSelfApp: SCRunningApplication?
     private var screenObserver: NSObjectProtocol?
 
     init() {
@@ -47,19 +48,23 @@ final class ScreenCaptureService: @unchecked Sendable {
         lock.unlock()
     }
 
-    private func cachedDisplay(for displayID: CGDirectDisplayID) -> SCDisplay? {
+    private func cachedDisplay(for displayID: CGDirectDisplayID) -> (SCDisplay, SCRunningApplication?)? {
         lock.lock()
         defer { lock.unlock() }
-        return cachedDisplays[displayID]
+        guard let display = cachedDisplays[displayID] else { return nil }
+        return (display, cachedSelfApp)
     }
 
-    private func updateCachedDisplays(_ map: [CGDirectDisplayID: SCDisplay]) {
+    private func updateCachedDisplays(_ map: [CGDirectDisplayID: SCDisplay], selfApp: SCRunningApplication?) {
         lock.lock()
         cachedDisplays = map
+        if let selfApp {
+            cachedSelfApp = selfApp
+        }
         lock.unlock()
     }
 
-    private func resolveDisplay(for displayID: CGDirectDisplayID, forceRefresh: Bool = false) async throws -> SCDisplay {
+    private func resolveDisplay(for displayID: CGDirectDisplayID, forceRefresh: Bool = false) async throws -> (SCDisplay, SCRunningApplication?) {
         if !forceRefresh, let hit = cachedDisplay(for: displayID) {
             return hit
         }
@@ -78,29 +83,32 @@ final class ScreenCaptureService: @unchecked Sendable {
         for d in content.displays {
             map[d.displayID] = d
         }
-        updateCachedDisplays(map)
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let selfApp = content.applications.first { $0.processID == pid }
+        updateCachedDisplays(map, selfApp: selfApp)
 
         guard let display = map[displayID] else {
             throw ScreenCaptureError.displayNotFound
         }
-        return display
+        return (display, selfApp)
     }
 
     func captureRegion(_ region: SelectedScreenRegion) async throws -> CGImage {
-        let display = try await resolveDisplay(for: region.displayID)
+        let (display, selfApp) = try await resolveDisplay(for: region.displayID)
         do {
-            return try await capture(region: region, on: display)
+            return try await capture(region: region, on: display, excludingApp: selfApp)
         } catch let err as ScreenCaptureError {
             throw err
         } catch {
             // Retry once with refreshed display cache in case display config changed
-            let refreshed = try await resolveDisplay(for: region.displayID, forceRefresh: true)
-            return try await capture(region: region, on: refreshed)
+            let (refreshed, refreshedApp) = try await resolveDisplay(for: region.displayID, forceRefresh: true)
+            return try await capture(region: region, on: refreshed, excludingApp: refreshedApp)
         }
     }
 
-    private func capture(region: SelectedScreenRegion, on display: SCDisplay) async throws -> CGImage {
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+    private func capture(region: SelectedScreenRegion, on display: SCDisplay, excludingApp: SCRunningApplication?) async throws -> CGImage {
+        let excludedApps = excludingApp.map { [$0] } ?? []
+        let filter = SCContentFilter(display: display, excludingApplications: excludedApps, exceptingWindows: [])
         let config = SCStreamConfiguration()
         config.sourceRect = region.displayLocalTopLeftRect
         config.width = max(1, Int(round(region.displayLocalTopLeftRect.width * region.scaleFactor)))

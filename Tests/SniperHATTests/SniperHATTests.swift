@@ -171,5 +171,37 @@ struct SniperHATTests {
 
         let jpResult = try await engine.recognize(image: try #require(jpRep.cgImage), options: fastOptions)
         #expect(!jpResult.rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+        // 3. Tightly cropped stylized serif/display name on a colorful wallpaper + Marathi text
+        let nameSize = NSSize(width: 280, height: 64)
+        let nameRep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(nameSize.width),
+            pixelsHigh: Int(nameSize.height),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: nameRep)
+        let warmGrad = NSGradient(colors: [
+            NSColor(calibratedRed: 0.72, green: 0.25, blue: 0.35, alpha: 1),
+            NSColor(calibratedRed: 0.28, green: 0.18, blue: 0.55, alpha: 1)
+        ])!
+        warmGrad.draw(in: NSRect(origin: .zero, size: nameSize), angle: 20)
+        let serifFont = NSFont(name: "Georgia-BoldItalic", size: 32) ?? NSFont.boldSystemFont(ofSize: 32)
+        let nameAttrs: [NSAttributedString.Key: Any] = [
+            .font: serifFont,
+            .foregroundColor: NSColor(white: 0.92, alpha: 0.78)
+        ]
+        ("SWAPNIL" as NSString).draw(at: NSPoint(x: 16, y: 12), withAttributes: nameAttrs)
+        NSGraphicsContext.restoreGraphicsState()
+
+        let nameResult = try await engine.recognize(image: try #require(nameRep.cgImage), options: fastOptions)
+        #expect(nameResult.rawText.localizedCaseInsensitiveContains("SWAPNIL"))
     }
 }
