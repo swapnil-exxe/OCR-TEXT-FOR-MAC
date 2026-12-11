@@ -35,27 +35,51 @@ public static class TextFormatter
 
     private static List<List<OcrWordBox>> GroupIntoRows(IReadOnlyList<OcrWordBox> words)
     {
-        var sorted = words.OrderBy(w => w.Y + w.Height * 0.5).ToList();
+        var sorted = words
+            .OrderBy(w => w.Y + w.Height * 0.5)
+            .ThenBy(w => w.X)
+            .ToList();
         var rows = new List<List<OcrWordBox>>();
 
         foreach (var word in sorted)
         {
-            double midY = word.Y + word.Height * 0.5;
-            if (rows.Count > 0)
+            int matchIndex = -1;
+            for (int i = rows.Count - 1; i >= 0; i--)
             {
-                var anchor = rows[^1][0];
-                double anchorMidY = anchor.Y + anchor.Height * 0.5;
-                double tolerance = Math.Max(Math.Min(anchor.Height, word.Height) * 0.55, 6.0);
-                if (Math.Abs(anchorMidY - midY) <= tolerance)
+                if (rows[i].Any(anchor => IsSameVisualLine(anchor, word)))
                 {
-                    rows[^1].Add(word);
-                    continue;
+                    matchIndex = i;
+                    break;
                 }
             }
-            rows.Add(new List<OcrWordBox> { word });
+
+            if (matchIndex >= 0)
+            {
+                rows[matchIndex].Add(word);
+            }
+            else
+            {
+                rows.Add(new List<OcrWordBox> { word });
+            }
         }
 
-        return rows.Select(r => r.OrderBy(w => w.X).ToList()).ToList();
+        return rows
+            .Select(r => r.OrderBy(w => w.X).ToList())
+            .OrderBy(r => r.Average(w => w.Y + w.Height * 0.5))
+            .ToList();
+    }
+
+    private static bool IsSameVisualLine(OcrWordBox a, OcrWordBox b)
+    {
+        double minHeight = Math.Min(a.Height, b.Height);
+        if (minHeight <= 0) return false;
+
+        double verticalOverlap = Math.Min(a.Y + a.Height, b.Y + b.Height) - Math.Max(a.Y, b.Y);
+        if (verticalOverlap < minHeight * 0.45) return false;
+
+        double minWidth = Math.Min(a.Width, b.Width);
+        double horizontalOverlap = Math.Min(a.X + a.Width, b.X + b.Width) - Math.Max(a.X, b.X);
+        return minWidth <= 0 || horizontalOverlap < minWidth * 0.25;
     }
 
     private static string FormatProse(List<List<OcrWordBox>> rows, bool ignoreLineBreaks)

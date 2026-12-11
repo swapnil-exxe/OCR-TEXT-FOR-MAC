@@ -2,6 +2,7 @@
 .build/
 build/
 /app/
+/LinkedIn/
 *.xcuserdata
 *.xcworkspace
 DerivedData/
