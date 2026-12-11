@@ -46,24 +46,48 @@ enum TextFormatter {
     // MARK: - Private
 
     private static func groupIntoRows(_ blocks: [OCRTextBlock]) -> [[OCRTextBlock]] {
-        let sorted = blocks.sorted { $0.boundingBox.midY > $1.boundingBox.midY }
+        let sorted = blocks.sorted { lhs, rhs in
+            if lhs.boundingBox.midY != rhs.boundingBox.midY {
+                return lhs.boundingBox.midY > rhs.boundingBox.midY
+            }
+            return lhs.boundingBox.minX < rhs.boundingBox.minX
+        }
         var rows: [[OCRTextBlock]] = []
 
         for block in sorted {
-            if let lastRowIndex = rows.indices.last,
-               let anchor = rows[lastRowIndex].first {
-                let tolerance = max(min(anchor.boundingBox.height, block.boundingBox.height) * 0.55, 0.01)
-                if abs(anchor.boundingBox.midY - block.boundingBox.midY) <= tolerance {
-                    rows[lastRowIndex].append(block)
-                    continue
+            if let matchIndex = rows.lastIndex(where: { row in
+                row.contains { anchor in
+                    isSameVisualLine(anchor.boundingBox, block.boundingBox)
                 }
+            }) {
+                rows[matchIndex].append(block)
+            } else {
+                rows.append([block])
             }
-            rows.append([block])
         }
 
-        return rows.map { row in
-            row.sorted { $0.boundingBox.minX < $1.boundingBox.minX }
-        }
+        // Order rows top-to-bottom by average midY, and blocks within each row left-to-right
+        return rows
+            .map { row in row.sorted { $0.boundingBox.minX < $1.boundingBox.minX } }
+            .sorted { lhs, rhs in
+                let lhsY = lhs.map(\.boundingBox.midY).reduce(0, +) / CGFloat(max(lhs.count, 1))
+                let rhsY = rhs.map(\.boundingBox.midY).reduce(0, +) / CGFloat(max(rhs.count, 1))
+                return lhsY > rhsY
+            }
+    }
+
+    private static func isSameVisualLine(_ a: CGRect, _ b: CGRect) -> Bool {
+        let minHeight = min(a.height, b.height)
+        guard minHeight > 0 else { return false }
+
+        let verticalOverlap = min(a.maxY, b.maxY) - max(a.minY, b.minY)
+        let hasStrongVerticalOverlap = verticalOverlap >= minHeight * 0.45
+
+        let minWidth = min(a.width, b.width)
+        let horizontalOverlap = min(a.maxX, b.maxX) - max(a.minX, b.minX)
+        let isHorizontallySeparate = minWidth <= 0 || horizontalOverlap < minWidth * 0.25
+
+        return hasStrongVerticalOverlap && isHorizontallySeparate
     }
 
     private static func formatProse(blocks: [OCRTextBlock], ignoreLineBreaks: Bool) -> String {

@@ -204,4 +204,16 @@ struct SniperHATTests {
         let nameResult = try await engine.recognize(image: try #require(nameRep.cgImage), options: fastOptions)
         #expect(nameResult.rawText.localizedCaseInsensitiveContains("SWAPNIL"))
     }
+
+    @Test("TextFormatter keeps centered stacked lines in exact top-to-bottom order")
+    func textFormatterStackedCenteredLines() {
+        let blocks = [
+            OCRTextBlock(text: "THIRD", boundingBox: CGRect(x: 0.35, y: 0.08, width: 0.30, height: 0.25), confidence: 0.99),
+            OCRTextBlock(text: "SECOND LINE WIDER", boundingBox: CGRect(x: 0.10, y: 0.38, width: 0.80, height: 0.26), confidence: 0.99),
+            OCRTextBlock(text: "FIRST", boundingBox: CGRect(x: 0.30, y: 0.68, width: 0.40, height: 0.25), confidence: 0.99)
+        ]
+        let result = OCRResult(rawText: "", blocks: blocks, detectedQRURLs: [], engineName: "Test")
+        let formatted = TextFormatter.format(result: result, ignoreLineBreaks: false, tableMode: .automatic)
+        #expect(formatted == "FIRST\nSECOND LINE WIDER\nTHIRD")
+    }
 }

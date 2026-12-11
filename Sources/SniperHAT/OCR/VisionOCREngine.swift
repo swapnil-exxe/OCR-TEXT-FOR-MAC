@@ -156,14 +156,13 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
             )
         }
 
-        // Sort top-to-bottom (Vision Y=1 is top, Y=0 is bottom), then left-to-right
+        // Sort deterministically top-to-bottom (Vision Y=1 is top, Y=0 is bottom);
+        // TextFormatter.groupIntoRows handles same-line left-to-right grouping safely.
         blocks.sort { lhs, rhs in
-            let yDiff = abs(lhs.boundingBox.midY - rhs.boundingBox.midY)
-            let avgHeight = (lhs.boundingBox.height + rhs.boundingBox.height) * 0.5
-            if yDiff < max(avgHeight * 0.5, 0.012) {
-                return lhs.boundingBox.minX < rhs.boundingBox.minX
+            if lhs.boundingBox.midY != rhs.boundingBox.midY {
+                return lhs.boundingBox.midY > rhs.boundingBox.midY
             }
-            return lhs.boundingBox.midY > rhs.boundingBox.midY
+            return lhs.boundingBox.minX < rhs.boundingBox.minX
         }
 
         var qrURLs: [URL] = []
