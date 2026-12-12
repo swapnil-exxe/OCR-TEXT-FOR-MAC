@@ -44,10 +44,10 @@
 ## Download & Install
 
 ### Direct Download
-| Platform | Installer / Binary | Setup |
-| --- | --- | --- |
-| **macOS** (Apple Silicon, macOS 14+) | [**Download `SniperHAT.dmg`**](https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC/releases/download/v1.0.7/SniperHAT.dmg) | Open `.dmg`, drag **SniperHAT** into **Applications**, and launch (`open -a /Applications/SniperHAT.app`) |
-| **Windows** (Windows 10/11 x64) | [**Download `SniperHAT.exe`**](https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC/releases/download/v1.0.7/SniperHAT.exe) | Double-click `SniperHAT.exe` to run (self-contained, no extra runtime needed) |
+| Platform | Installer / Binary | Size | Setup |
+| --- | --- | --- | --- |
+| **macOS** (Apple Silicon, macOS 14+) | [**Download `SniperHAT.dmg`**](https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC/releases/download/v1.0.7/SniperHAT.dmg) | **1.1 MB** (`2.2 MB` installed) | Open `.dmg`, drag **SniperHAT** into **Applications**, and launch (`open -a /Applications/SniperHAT.app`) |
+| **Windows** (Windows 10/11 x64) | [**Download `SniperHAT.exe`**](https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC/releases/download/v1.0.7/SniperHAT.exe) | **178.6 MB** (self-contained) | Double-click `SniperHAT.exe` to run (no extra runtime needed) |
 
 Browse all versions (including newer builds as they publish) on the [**Releases Page**](https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC/releases).
 
