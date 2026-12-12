@@ -46,10 +46,10 @@
 ### Direct Download
 | Platform | Installer / Binary | Setup |
 | --- | --- | --- |
-| **macOS** (Apple Silicon, macOS 14+) | [**Download `SniperHAT.dmg`**](https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC/releases/latest/download/SniperHAT.dmg) | Open `.dmg`, drag **SniperHAT** into **Applications**, and launch |
-| **Windows** (Windows 10/11 x64) | [**Download `SniperHAT.exe`**](https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC/releases/latest/download/SniperHAT.exe) | Double-click `SniperHAT.exe` to run (self-contained, no extra runtime needed) |
+| **macOS** (Apple Silicon, macOS 14+) | [**Download `SniperHAT.dmg`**](https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC/releases/download/v1.0.7/SniperHAT.dmg) | Open `.dmg`, drag **SniperHAT** into **Applications**, and launch (`open -a /Applications/SniperHAT.app`) |
+| **Windows** (Windows 10/11 x64) | [**Download `SniperHAT.exe`**](https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC/releases/download/v1.0.7/SniperHAT.exe) | Double-click `SniperHAT.exe` to run (self-contained, no extra runtime needed) |
 
-Browse all versions on the [**Releases Page**](https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC/releases).
+Browse all versions (including newer builds as they publish) on the [**Releases Page**](https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC/releases).
 
 > **macOS First-Launch Note**: Because `SniperHAT.dmg` is not notarized with a paid Apple Developer ID certificate, macOS may show *"Apple could not verify SniperHAT"* on first launch. Click **Done**, open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** (or run `xattr -dr com.apple.quarantine /Applications/SniperHAT.app`).
 
@@ -60,17 +60,17 @@ Browse all versions on the [**Releases Page**](https://github.com/swapnil-exxe/O
 
 **macOS — Download & Open `.dmg`:**
 ```bash
-curl -L -o ~/Downloads/SniperHAT.dmg "https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC/releases/latest/download/SniperHAT.dmg" && open ~/Downloads/SniperHAT.dmg
+curl -L -o ~/Downloads/SniperHAT.dmg "https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC/releases/download/v1.0.7/SniperHAT.dmg" && open ~/Downloads/SniperHAT.dmg
 ```
 
-**macOS — Build & Run from Source:**
+**macOS — Build, Install & Launch `/Applications/SniperHAT.app`:**
 ```bash
-git clone https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC.git && cd OCR-TEXT-FOR-MAC && ./scripts/build_app.sh && open build/SniperHAT.app
+git clone https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC.git && cd OCR-TEXT-FOR-MAC && ./scripts/build_app.sh && rm -rf /Applications/SniperHAT.app && cp -R build/SniperHAT.app /Applications/SniperHAT.app && open -a /Applications/SniperHAT.app
 ```
 
 **Windows — Download & Run `.exe` (PowerShell):**
 ```powershell
-Invoke-WebRequest -Uri "https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC/releases/latest/download/SniperHAT.exe" -OutFile "$env:USERPROFILE\Downloads\SniperHAT.exe"; Start-Process "$env:USERPROFILE\Downloads\SniperHAT.exe"
+Invoke-WebRequest -Uri "https://github.com/swapnil-exxe/OCR-TEXT-FOR-MAC/releases/download/v1.0.7/SniperHAT.exe" -OutFile "$env:USERPROFILE\Downloads\SniperHAT.exe"; Start-Process "$env:USERPROFILE\Downloads\SniperHAT.exe"
 ```
 
 **Windows — Build from Source (.NET 8 SDK):**
