@@ -119,8 +119,29 @@ Instant Clipboard Copy ──► Non-blocking HUD Toast
 - **Tesseract (Optional)**: Optional local `tesseract` CLI engine with searchable language pack downloads.
 - **AI & Privacy**: 100% offline default workflow with no cloud AI, no accounts, and no telemetry.
 
-### macOS Screen Recording Permission
-SniperHAT requires **Screen Recording** permission (`System Settings → Privacy & Security → Screen & System Audio Recording`). Local builds signed with a consistent Keychain signing identity (`SIGNING_IDENTITY`) preserve TCC approval across updates; ad-hoc builds without a signing identity bind permission to each build's binary hash (`cdhash`).
+### macOS Screen Recording Permission & Persistent Code Signing
+SniperHAT requires **Screen Recording** permission (`System Settings → Privacy & Security → Screen & System Audio Recording`). Ad-hoc builds without a certificate (`TeamIdentifier=not set`) bind macOS TCC permission to each build's binary hash (`cdhash`), which forces macOS to ask again after every rebuild. Creating a local Keychain signing certificate once preserves your permission across rebuilds:
+
+1. **Open Keychain Access**: Press `⌘ + Space`, search **Keychain Access**, and open it (click **Open Keychain Access** if macOS prompts you).
+2. **Open Certificate Assistant**: In the top menu bar, click **Keychain Access → Certificate Assistant → Create a Certificate…**.
+3. **Configure the Certificate**:
+   - **Name**: `SniperHAT Signin`
+   - **Identity Type**: `Self-Signed Root`
+   - **Certificate Type**: `Code Signing`
+   - Click **Create** (store it in the **login** keychain when prompted) and click **Done**.
+4. **Verify in Terminal**:
+   ```bash
+   security find-identity -p codesigning
+   ```
+   Confirm `"SniperHAT Signin"` is listed.
+5. **Build, Sign & Install to Applications**:
+   ```bash
+   SIGNING_IDENTITY="SniperHAT Signin" ./scripts/build_app.sh
+   rm -rf /Applications/SniperHAT.app && cp -R build/SniperHAT.app /Applications/SniperHAT.app
+   open -a /Applications/SniperHAT.app
+   ```
+   *(Note: `scripts/build_app.sh` also auto-detects the first Keychain code-signing identity if `SIGNING_IDENTITY` is omitted.)*
+6. **Grant Permission Once**: Enable **SniperHAT** in **System Settings → Privacy & Security → Screen & System Audio Recording**. Future rebuilds signed with the same certificate will keep permission connected automatically.
 
 ---
 
