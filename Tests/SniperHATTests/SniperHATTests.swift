@@ -216,4 +216,106 @@ struct SniperHATTests {
         let formatted = TextFormatter.format(result: result, ignoreLineBreaks: false, tableMode: .automatic)
         #expect(formatted == "FIRST\nSECOND LINE WIDER\nTHIRD")
     }
+
+    @Test("TextFormatter keeps multi-column prose separated")
+    func textFormatterMultiColumnProse() {
+        let blocks = [
+            OCRTextBlock(text: "Left column first line", boundingBox: CGRect(x: 0.05, y: 0.80, width: 0.35, height: 0.05), confidence: 0.99),
+            OCRTextBlock(text: "Left column second line", boundingBox: CGRect(x: 0.05, y: 0.70, width: 0.35, height: 0.05), confidence: 0.99),
+            OCRTextBlock(text: "Right column first line", boundingBox: CGRect(x: 0.55, y: 0.80, width: 0.35, height: 0.05), confidence: 0.99),
+            OCRTextBlock(text: "Right column second line", boundingBox: CGRect(x: 0.55, y: 0.70, width: 0.35, height: 0.05), confidence: 0.99)
+        ]
+        let result = OCRResult(rawText: "", blocks: blocks, detectedQRURLs: [], engineName: "Test")
+        let formatted = TextFormatter.formatWithLayout(result: result, ignoreLineBreaks: false, tableMode: .automatic)
+        #expect(formatted.layout == .multiColumn)
+        #expect(formatted.text == "Left column first line\nLeft column second line\n\nRight column first line\nRight column second line")
+    }
+
+    @Test("TextFormatter preserves blank cells in tables and coffee index")
+    func textFormatterTableBlankCellsAndCoffeeIndex() {
+        let blocks = [
+            OCRTextBlock(text: "Origin", boundingBox: CGRect(x: 0.05, y: 0.85, width: 0.12, height: 0.04), confidence: 0.99),
+            OCRTextBlock(text: "Notes", boundingBox: CGRect(x: 0.38, y: 0.85, width: 0.12, height: 0.04), confidence: 0.99),
+            OCRTextBlock(text: "Price/kg", boundingBox: CGRect(x: 0.72, y: 0.85, width: 0.14, height: 0.04), confidence: 0.99),
+            // Row 2 has a blank middle cell ("Notes")
+            OCRTextBlock(text: "Ethiopia", boundingBox: CGRect(x: 0.05, y: 0.75, width: 0.14, height: 0.04), confidence: 0.99),
+            OCRTextBlock(text: "$6.40", boundingBox: CGRect(x: 0.72, y: 0.75, width: 0.10, height: 0.04), confidence: 0.99),
+            // Row 3 has all three cells
+            OCRTextBlock(text: "Colombia", boundingBox: CGRect(x: 0.05, y: 0.65, width: 0.15, height: 0.04), confidence: 0.99),
+            OCRTextBlock(text: "Washed", boundingBox: CGRect(x: 0.38, y: 0.65, width: 0.12, height: 0.04), confidence: 0.99),
+            OCRTextBlock(text: "$5.85", boundingBox: CGRect(x: 0.72, y: 0.65, width: 0.10, height: 0.04), confidence: 0.99)
+        ]
+        let result = OCRResult(rawText: "", blocks: blocks, detectedQRURLs: [], engineName: "Test")
+        let formatted = TextFormatter.formatWithLayout(result: result, ignoreLineBreaks: false, tableMode: .automatic)
+        #expect(formatted.layout == .table)
+        #expect(formatted.text == "Origin\tNotes\tPrice/kg\nEthiopia\t\t$6.40\nColombia\tWashed\t$5.85")
+    }
+
+    @Test("TextFormatter preserves bullet lists when ignoring line breaks")
+    func textFormatterBulletListPreservation() {
+        let blocks = [
+            OCRTextBlock(text: "Shopping list:", boundingBox: CGRect(x: 0.1, y: 0.85, width: 0.25, height: 0.05), confidence: 0.99),
+            OCRTextBlock(text: "- Espresso beans", boundingBox: CGRect(x: 0.1, y: 0.78, width: 0.28, height: 0.05), confidence: 0.99),
+            OCRTextBlock(text: "- Oat milk", boundingBox: CGRect(x: 0.1, y: 0.71, width: 0.20, height: 0.05), confidence: 0.99)
+        ]
+        let result = OCRResult(rawText: "", blocks: blocks, detectedQRURLs: [], engineName: "Test")
+        let formatted = TextFormatter.format(result: result, ignoreLineBreaks: true, tableMode: .plainText)
+        #expect(formatted == "Shopping list:\n- Espresso beans\n- Oat milk")
+    }
+
+    @Test("TextFormatter detects scattered diagram labels")
+    func textFormatterDiagramDetection() {
+        let blocks = [
+            OCRTextBlock(text: "System Diagram", boundingBox: CGRect(x: 0.35, y: 0.90, width: 0.30, height: 0.05), confidence: 0.99),
+            OCRTextBlock(text: "1. Input", boundingBox: CGRect(x: 0.08, y: 0.65, width: 0.15, height: 0.04), confidence: 0.99),
+            OCRTextBlock(text: "2. OCR", boundingBox: CGRect(x: 0.44, y: 0.50, width: 0.12, height: 0.04), confidence: 0.99),
+            OCRTextBlock(text: "3. Output", boundingBox: CGRect(x: 0.78, y: 0.30, width: 0.15, height: 0.04), confidence: 0.99),
+            OCRTextBlock(text: "Legend", boundingBox: CGRect(x: 0.22, y: 0.12, width: 0.12, height: 0.04), confidence: 0.99)
+        ]
+        let result = OCRResult(rawText: "", blocks: blocks, detectedQRURLs: [], engineName: "Test")
+        let formatted = TextFormatter.formatWithLayout(result: result, ignoreLineBreaks: false, tableMode: .automatic)
+        #expect(formatted.layout == .diagramOrChart)
+        #expect(formatted.text.contains("System Diagram"))
+        #expect(formatted.text.contains("1. Input"))
+        #expect(formatted.text.contains("3. Output"))
+    }
+
+    @Test("VisionOCREngine preserves brackets, punctuation, and small text")
+    func visionOCRBracketsAndSmallText() async throws {
+        let size = NSSize(width: 720, height: 180)
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(size.width),
+            pixelsHigh: Int(size.height),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor.white.setFill()
+        NSRect(origin: .zero, size: size).fill()
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedSystemFont(ofSize: 20, weight: .medium),
+            .foregroundColor: NSColor.black
+        ]
+        ("[2026] (Coffee Index: $4.25/kg)" as NSString).draw(at: NSPoint(x: 32, y: 76), withAttributes: attrs)
+        NSGraphicsContext.restoreGraphicsState()
+
+        let engine = VisionOCREngine()
+        let options = OCROptions(
+            fastRecognition: true,
+            automaticLanguageDetection: true,
+            recognitionLanguages: ["en-US"],
+            customWords: [],
+            detectQRCodes: false
+        )
+        let result = try await engine.recognize(image: try #require(rep.cgImage), options: options)
+        #expect(result.rawText.contains("[2026]"))
+        #expect(result.rawText.contains("$4.25/kg"))
+    }
 }

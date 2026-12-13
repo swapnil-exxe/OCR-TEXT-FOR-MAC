@@ -20,13 +20,16 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
 
     func recognize(image: CGImage, options: OCROptions) async throws -> OCRResult {
         try await Task.detached(priority: .userInitiated) {
-            let primaryLevel: VNRequestTextRecognitionLevel = options.fastRecognition ? .fast : .accurate
-            let primaryCorrection = !options.fastRecognition
-            let primaryAutoDetect = options.automaticLanguageDetection && !options.fastRecognition
+            let quality = Self.assessImageQuality(image)
+            let useFastPrimary = options.fastRecognition && !quality.isTiny && !quality.isLowContrast
+            let primaryLevel: VNRequestTextRecognitionLevel = useFastPrimary ? .fast : .accurate
+            let primaryCorrection = !useFastPrimary
+            let primaryAutoDetect = options.automaticLanguageDetection && !useFastPrimary
 
             var blocks: [OCRTextBlock] = []
             var qrURLs: [URL] = []
             var primaryError: Error?
+            var usedHighAccuracyRetry = !useFastPrimary && options.fastRecognition
 
             do {
                 (blocks, qrURLs) = try Self.performPass(
@@ -34,7 +37,7 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
                     recognitionLevel: primaryLevel,
                     usesLanguageCorrection: primaryCorrection,
                     automaticallyDetectsLanguage: primaryAutoDetect,
-                    recognitionLanguages: (!options.automaticLanguageDetection || options.fastRecognition) ? options.recognitionLanguages : [],
+                    recognitionLanguages: (!options.automaticLanguageDetection || useFastPrimary) ? options.recognitionLanguages : [],
                     customWords: options.customWords,
                     detectQRCodes: options.detectQRCodes
                 )
@@ -44,7 +47,8 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
 
             // Fallback 1: Accurate + automatic language detection when primary pass failed,
             // is empty, or has low confidence.
-            if blocks.isEmpty || (options.fastRecognition && Self.hasLowConfidence(blocks, threshold: 0.72)) {
+            if blocks.isEmpty || (useFastPrimary && Self.hasLowConfidence(blocks, threshold: 0.72)) {
+                usedHighAccuracyRetry = true
                 if let (accurateBlocks, fallbackQR) = try? Self.performPass(
                     on: image,
                     recognitionLevel: .accurate,
@@ -69,6 +73,7 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
             // blurry, pixelated, or tightly cropped text (helps distinguish E/F, O/0, dots, names).
             if blocks.isEmpty || Self.hasLowConfidence(blocks, threshold: 0.72),
                let enhanced = Self.upscaleAndSharpenForLowQuality(image) {
+                usedHighAccuracyRetry = true
                 if let (enhancedBlocks, _) = try? Self.performPass(
                     on: enhanced,
                     recognitionLevel: .accurate,
@@ -88,9 +93,31 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
                 }
             }
 
-            // Fallback 3–6: Multi-variant CoreImage preprocessing for wallpaper text,
+            // Fallback 3: Deskew if horizon angle is tilted and confidence is still low
+            if blocks.isEmpty || Self.averageConfidence(blocks) < 0.65,
+               let deskewed = Self.deskewedImageIfNeeded(image) {
+                usedHighAccuracyRetry = true
+                if let (deskewedBlocks, _) = try? Self.performPass(
+                    on: deskewed,
+                    recognitionLevel: .accurate,
+                    usesLanguageCorrection: true,
+                    automaticallyDetectsLanguage: true,
+                    recognitionLanguages: [],
+                    customWords: options.customWords,
+                    detectQRCodes: false
+                ) {
+                    if !deskewedBlocks.isEmpty &&
+                        (blocks.isEmpty || Self.averageConfidence(deskewedBlocks) > Self.averageConfidence(blocks)) {
+                        blocks = deskewedBlocks
+                        primaryError = nil
+                    }
+                }
+            }
+
+            // Fallback 4–7: Multi-variant CoreImage preprocessing for wallpaper text,
             // light-on-dark, dark-on-colored, and low-contrast stylized fonts.
             if blocks.isEmpty {
+                usedHighAccuracyRetry = true
                 for variant in Self.wallpaperEnhancementVariants(for: image) {
                     if let (variantBlocks, _) = try? Self.performPass(
                         on: variant,
@@ -112,6 +139,7 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
 
             // Last-resort normalized sRGB padded pass if Vision rejected the raw CGImage format/size
             if blocks.isEmpty, let normalized = Self.normalizedSRGBImage(image) {
+                usedHighAccuracyRetry = true
                 if let (normBlocks, _) = try? Self.performPass(
                     on: normalized,
                     recognitionLevel: .accurate,
@@ -136,7 +164,8 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
                 rawText: rawText,
                 blocks: blocks,
                 detectedQRURLs: qrURLs,
-                engineName: self.name
+                engineName: self.name,
+                usedHighAccuracyRetry: usedHighAccuracyRetry
             )
         }.value
     }
@@ -351,5 +380,62 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
         guard let invertFilter = CIFilter(name: "CIColorInvert") else { return nil }
         invertFilter.setValue(image, forKey: kCIInputImageKey)
         return invertFilter.outputImage
+    }
+
+    private struct ImageQualityAssessment {
+        let isTiny: Bool
+        let isLowContrast: Bool
+    }
+
+    private static func assessImageQuality(_ image: CGImage) -> ImageQualityAssessment {
+        let isTiny = image.width < 220 || image.height < 64
+        let sampleSize = 16
+        guard let graySpace = CGColorSpace(name: CGColorSpace.genericGrayGamma2_2),
+              let ctx = CGContext(
+                  data: nil,
+                  width: sampleSize,
+                  height: sampleSize,
+                  bitsPerComponent: 8,
+                  bytesPerRow: sampleSize,
+                  space: graySpace,
+                  bitmapInfo: CGImageAlphaInfo.none.rawValue
+              ),
+              let data = ctx.data else {
+            return ImageQualityAssessment(isTiny: isTiny, isLowContrast: false)
+        }
+
+        ctx.interpolationQuality = .low
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: sampleSize, height: sampleSize))
+
+        let ptr = data.bindMemory(to: UInt8.self, capacity: sampleSize * sampleSize)
+        var minLuma: UInt8 = 255
+        var maxLuma: UInt8 = 0
+        for i in 0..<(sampleSize * sampleSize) {
+            let v = ptr[i]
+            if v < minLuma { minLuma = v }
+            if v > maxLuma { maxLuma = v }
+        }
+        let spread = Int(maxLuma) - Int(minLuma)
+        return ImageQualityAssessment(isTiny: isTiny, isLowContrast: spread < 70)
+    }
+
+    private static func deskewedImageIfNeeded(_ image: CGImage) -> CGImage? {
+        let horizonReq = VNDetectHorizonRequest()
+        let handler = VNImageRequestHandler(cgImage: image, options: [:])
+        guard (try? handler.perform([horizonReq])) != nil,
+              let obs = horizonReq.results?.first,
+              obs.confidence >= 0.4 else {
+            return nil
+        }
+        let angle = obs.angle // radians
+        let absDegrees = abs(angle) * 180.0 / .pi
+        guard absDegrees >= 1.5 && absDegrees <= 25.0 else { return nil }
+
+        let ciImage = CIImage(cgImage: image)
+        guard let straighten = CIFilter(name: "CIStraightenFilter") else { return nil }
+        straighten.setValue(ciImage, forKey: kCIInputImageKey)
+        straighten.setValue(-angle, forKey: kCIInputAngleKey)
+        guard let output = straighten.outputImage else { return nil }
+        return sharedCIContext.createCGImage(output, from: output.extent.integral)
     }
 }

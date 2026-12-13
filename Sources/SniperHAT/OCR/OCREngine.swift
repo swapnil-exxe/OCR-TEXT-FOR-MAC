@@ -8,11 +8,49 @@ struct OCRTextBlock: Sendable, Equatable {
     let confidence: Float
 }
 
+enum OCRContentLayout: String, Sendable, Equatable {
+    case prose
+    case multiColumn
+    case table
+    case diagramOrChart
+}
+
 struct OCRResult: Sendable {
     let rawText: String
     let blocks: [OCRTextBlock]
     let detectedQRURLs: [URL]
     let engineName: String
+    let averageConfidence: Float
+    let hasLowConfidenceBlocks: Bool
+    let usedHighAccuracyRetry: Bool
+
+    init(
+        rawText: String,
+        blocks: [OCRTextBlock],
+        detectedQRURLs: [URL],
+        engineName: String,
+        averageConfidence: Float? = nil,
+        hasLowConfidenceBlocks: Bool? = nil,
+        usedHighAccuracyRetry: Bool = false
+    ) {
+        self.rawText = rawText
+        self.blocks = blocks
+        self.detectedQRURLs = detectedQRURLs
+        self.engineName = engineName
+        if let averageConfidence {
+            self.averageConfidence = averageConfidence
+        } else if blocks.isEmpty {
+            self.averageConfidence = 0
+        } else {
+            self.averageConfidence = blocks.reduce(Float(0)) { $0 + $1.confidence } / Float(blocks.count)
+        }
+        if let hasLowConfidenceBlocks {
+            self.hasLowConfidenceBlocks = hasLowConfidenceBlocks
+        } else {
+            self.hasLowConfidenceBlocks = blocks.contains { $0.confidence < 0.55 }
+        }
+        self.usedHighAccuracyRetry = usedHighAccuracyRetry
+    }
 }
 
 struct OCROptions: Sendable {

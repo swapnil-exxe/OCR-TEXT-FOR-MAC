@@ -48,4 +48,24 @@ final class ClipboardService {
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
     }
+
+    func copyImage(_ image: CGImage) {
+        let rep = NSBitmapImageRep(cgImage: image)
+        guard let pngData = rep.representation(using: .png, properties: [:]) else { return }
+        pasteboard.clearContents()
+        pasteboard.setData(pngData, forType: .png)
+    }
+
+    func copyImageAndText(image: CGImage, text: String) {
+        let rep = NSBitmapImageRep(cgImage: image)
+        guard let pngData = rep.representation(using: .png, properties: [:]) else {
+            copyText(text)
+            return
+        }
+        let item = NSPasteboardItem()
+        item.setString(text, forType: .string)
+        item.setData(pngData, forType: .png)
+        pasteboard.clearContents()
+        pasteboard.writeObjects([item])
+    }
 }

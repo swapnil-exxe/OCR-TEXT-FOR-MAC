@@ -244,23 +244,53 @@ final class AppState: ObservableObject {
             let captureSvc = self.captureService
 
             // Capture & OCR regions concurrently while preserving selection order and isolating failures
-            var orderedResults: [(index: Int, text: String?, qrURLs: [URL], error: Error?)] = []
+            struct RegionCaptureOutcome {
+                let index: Int
+                let text: String?
+                let image: CGImage?
+                let layout: OCRContentLayout
+                let averageConfidence: Float
+                let hasLowConfidence: Bool
+                let qrURLs: [URL]
+                let error: Error?
+            }
+
+            var orderedResults: [RegionCaptureOutcome] = []
             orderedResults.reserveCapacity(regions.count)
 
-            await withTaskGroup(of: (Int, String?, [URL], Error?).self) { group in
+            await withTaskGroup(of: RegionCaptureOutcome.self) { group in
                 for (idx, region) in regions.enumerated() {
                     group.addTask {
                         do {
                             let image = try await captureSvc.captureRegion(region)
                             let result = try await engine.recognize(image: image, options: options)
-                            let formatted = TextFormatter.format(
+                            let formattedResult = TextFormatter.formatWithLayout(
                                 result: result,
                                 ignoreLineBreaks: ignoreLineBreaks,
                                 tableMode: tableMode
                             )
-                            return (idx, formatted.isEmpty ? nil : formatted, result.detectedQRURLs, nil)
+                            let cleanText = formattedResult.text.isEmpty ? nil : formattedResult.text
+                            return RegionCaptureOutcome(
+                                index: idx,
+                                text: cleanText,
+                                image: regions.count == 1 ? image : nil,
+                                layout: formattedResult.layout,
+                                averageConfidence: result.averageConfidence,
+                                hasLowConfidence: result.hasLowConfidenceBlocks,
+                                qrURLs: result.detectedQRURLs,
+                                error: nil
+                            )
                         } catch {
-                            return (idx, nil, [], error)
+                            return RegionCaptureOutcome(
+                                index: idx,
+                                text: nil,
+                                image: nil,
+                                layout: .prose,
+                                averageConfidence: 0,
+                                hasLowConfidence: false,
+                                qrURLs: [],
+                                error: error
+                            )
                         }
                     }
                 }
@@ -281,6 +311,10 @@ final class AppState: ObservableObject {
 
             let texts = orderedResults.compactMap(\.text)
             let allQRURLs = orderedResults.flatMap(\.qrURLs)
+            let singleImage = orderedResults.count == 1 ? orderedResults[0].image : nil
+            let primaryLayout: OCRContentLayout = orderedResults.count == 1 ? orderedResults[0].layout : .prose
+            let minConfidence = orderedResults.compactMap { $0.text != nil ? $0.averageConfidence : nil }.min() ?? 1.0
+            let anyLowConfidence = orderedResults.contains { $0.text != nil && ($0.hasLowConfidence || $0.averageConfidence < 0.65) }
 
             let combined = texts.joined(separator: "\n\n")
             guard !combined.isEmpty else {
@@ -304,7 +338,11 @@ final class AppState: ObservableObject {
                 combined,
                 qrURLs: allQRURLs,
                 sourceLabel: multiRegion ? "Multi-Region" : "Screen",
-                runAutomation: runAutomation
+                runAutomation: runAutomation,
+                sourceImage: singleImage,
+                layout: primaryLayout,
+                averageConfidence: minConfidence,
+                isLowConfidence: anyLowConfidence
             )
         } catch let capErr as ScreenCaptureError {
             switch capErr {
@@ -341,15 +379,15 @@ final class AppState: ObservableObject {
             let tableMode = settings.tableDetectionMode
 
             let result = try await engine.recognize(image: image, options: options)
-            let formatted = await Task.detached(priority: .userInitiated) {
-                TextFormatter.format(
+            let formattedResult = await Task.detached(priority: .userInitiated) {
+                TextFormatter.formatWithLayout(
                     result: result,
                     ignoreLineBreaks: ignoreLineBreaks,
                     tableMode: tableMode
                 )
             }.value
 
-            guard !formatted.isEmpty else {
+            guard !formattedResult.text.isEmpty else {
                 SoundAndNotificationService.shared.playErrorSoundIfEnabled()
                 HUDToastController.shared.show(
                     title: "No Text Found",
@@ -361,10 +399,14 @@ final class AppState: ObservableObject {
             }
 
             deliverRecognizedText(
-                formatted,
+                formattedResult.text,
                 qrURLs: result.detectedQRURLs,
                 sourceLabel: sourceLabel,
-                runAutomation: runAutomation
+                runAutomation: runAutomation,
+                sourceImage: image,
+                layout: formattedResult.layout,
+                averageConfidence: result.averageConfidence,
+                isLowConfidence: result.hasLowConfidenceBlocks || result.averageConfidence < 0.65
             )
         } catch {
             showErrorToast(error.localizedDescription)
@@ -375,20 +417,61 @@ final class AppState: ObservableObject {
         _ text: String,
         qrURLs: [URL],
         sourceLabel: String,
-        runAutomation: Bool
+        runAutomation: Bool,
+        sourceImage: CGImage? = nil,
+        layout: OCRContentLayout = .prose,
+        averageConfidence: Float = 1.0,
+        isLowConfidence: Bool = false
     ) {
         // Copy to clipboard immediately before any optional post-capture work
-        ClipboardService.shared.copyText(text)
+        if layout == .diagramOrChart, let sourceImage {
+            ClipboardService.shared.copyImageAndText(image: sourceImage, text: text)
+        } else {
+            ClipboardService.shared.copyText(text)
+        }
 
         let preview = text.count > 56
             ? String(text.prefix(56)).replacingOccurrences(of: "\n", with: " ") + "…"
             : text.replacingOccurrences(of: "\n", with: " ")
-        HUDToastController.shared.show(
-            title: "Text copied",
-            subtitle: preview,
-            style: .success,
-            duration: 1.9
-        )
+
+        if layout == .diagramOrChart, let sourceImage {
+            HUDToastController.shared.show(
+                title: "Diagram & Text copied",
+                subtitle: preview,
+                style: .success,
+                duration: 3.5,
+                actionTitle: "Options"
+            ) { [weak self] in
+                self?.openReviewWindow(
+                    text: text,
+                    image: sourceImage,
+                    layout: layout,
+                    averageConfidence: averageConfidence
+                )
+            }
+        } else if isLowConfidence, let sourceImage {
+            HUDToastController.shared.show(
+                title: "Text copied (Low Confidence)",
+                subtitle: preview,
+                style: .warning,
+                duration: 4.0,
+                actionTitle: "Review / Retry"
+            ) { [weak self] in
+                self?.openReviewWindow(
+                    text: text,
+                    image: sourceImage,
+                    layout: layout,
+                    averageConfidence: averageConfidence
+                )
+            }
+        } else {
+            HUDToastController.shared.show(
+                title: "Text copied",
+                subtitle: preview,
+                style: .success,
+                duration: 1.9
+            )
+        }
 
         // Run optional history, sound, notifications, and automation afterward without blocking
         let shouldRunAutomation = runAutomation || settings.openURLsInText || settings.openURLsFromQRCode
@@ -476,6 +559,38 @@ final class AppState: ObservableObject {
         }
         if let win = permissionWindow {
             AnimatedWindowDelegate.present(win)
+        }
+    }
+
+    private func openReviewWindow(
+        text: String,
+        image: CGImage,
+        layout: OCRContentLayout,
+        averageConfidence: Float
+    ) {
+        let engine = self.visionEngine
+        let highAccOptions = OCROptions(
+            fastRecognition: false,
+            automaticLanguageDetection: true,
+            recognitionLanguages: [settings.selectedVisionLanguage],
+            customWords: settings.customWordsList,
+            detectQRCodes: false
+        )
+        let ignoreLineBreaks = settings.ignoreLineBreaks
+        let tableMode = settings.tableDetectionMode
+
+        CaptureReviewController.shared.show(
+            text: text,
+            image: image,
+            layout: layout,
+            averageConfidence: averageConfidence
+        ) { img in
+            let result = try await engine.recognize(image: img, options: highAccOptions)
+            return TextFormatter.format(
+                result: result,
+                ignoreLineBreaks: ignoreLineBreaks,
+                tableMode: tableMode
+            )
         }
     }
 }
