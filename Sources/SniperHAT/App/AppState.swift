@@ -423,12 +423,9 @@ final class AppState: ObservableObject {
         averageConfidence: Float = 1.0,
         isLowConfidence: Bool = false
     ) {
-        // Copy to clipboard immediately before any optional post-capture work
-        if layout == .diagramOrChart, let sourceImage {
-            ClipboardService.shared.copyImageAndText(image: sourceImage, text: text)
-        } else {
-            ClipboardService.shared.copyText(text)
-        }
+        // Always copy recognized text to the clipboard immediately so Paste (Cmd+V) pastes text.
+        // For diagrams/charts, offer Options in the HUD to also copy the diagram image or both.
+        ClipboardService.shared.copyText(text)
 
         let preview = text.count > 56
             ? String(text.prefix(56)).replacingOccurrences(of: "\n", with: " ") + "…"
@@ -436,11 +433,11 @@ final class AppState: ObservableObject {
 
         if layout == .diagramOrChart, let sourceImage {
             HUDToastController.shared.show(
-                title: "Diagram & Text copied",
+                title: "Diagram text copied",
                 subtitle: preview,
                 style: .success,
                 duration: 3.5,
-                actionTitle: "Options"
+                actionTitle: "Copy Image"
             ) { [weak self] in
                 self?.openReviewWindow(
                     text: text,

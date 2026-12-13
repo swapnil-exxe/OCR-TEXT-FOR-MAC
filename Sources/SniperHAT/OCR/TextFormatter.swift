@@ -381,7 +381,7 @@ enum TextFormatter {
     private static func formatDiagramLabels(blocks: [OCRTextBlock]) -> String {
         let rows = groupIntoRows(blocks)
         return rows
-            .map { row in row.map(\.text).joined(separator: "  ") }
+            .map { row in row.map(\.text).joined(separator: " ") }
             .joined(separator: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }

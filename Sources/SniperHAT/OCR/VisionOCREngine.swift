@@ -24,7 +24,7 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
             let useFastPrimary = options.fastRecognition && !quality.isTiny && !quality.isLowContrast
             let primaryLevel: VNRequestTextRecognitionLevel = useFastPrimary ? .fast : .accurate
             let primaryCorrection = !useFastPrimary
-            let primaryAutoDetect = options.automaticLanguageDetection && !useFastPrimary
+            let preferredLangs = options.recognitionLanguages.isEmpty ? ["en-US"] : options.recognitionLanguages
 
             var blocks: [OCRTextBlock] = []
             var qrURLs: [URL] = []
@@ -36,8 +36,8 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
                     on: image,
                     recognitionLevel: primaryLevel,
                     usesLanguageCorrection: primaryCorrection,
-                    automaticallyDetectsLanguage: primaryAutoDetect,
-                    recognitionLanguages: (!options.automaticLanguageDetection || useFastPrimary) ? options.recognitionLanguages : [],
+                    automaticallyDetectsLanguage: false,
+                    recognitionLanguages: preferredLangs,
                     customWords: options.customWords,
                     detectQRCodes: options.detectQRCodes
                 )
@@ -45,16 +45,16 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
                 primaryError = error
             }
 
-            // Fallback 1: Accurate + automatic language detection when primary pass failed,
-            // is empty, or has low confidence.
-            if blocks.isEmpty || (useFastPrimary && Self.hasLowConfidence(blocks, threshold: 0.72)) {
+            // Fallback 1: Accurate pass using configured language when primary pass is empty
+            // or overall confidence is genuinely low (< 0.65).
+            if blocks.isEmpty || (useFastPrimary && Self.averageConfidence(blocks) < 0.65) {
                 usedHighAccuracyRetry = true
                 if let (accurateBlocks, fallbackQR) = try? Self.performPass(
                     on: image,
                     recognitionLevel: .accurate,
                     usesLanguageCorrection: true,
-                    automaticallyDetectsLanguage: true,
-                    recognitionLanguages: [],
+                    automaticallyDetectsLanguage: false,
+                    recognitionLanguages: preferredLangs,
                     customWords: options.customWords,
                     detectQRCodes: options.detectQRCodes && qrURLs.isEmpty
                 ) {
@@ -69,18 +69,17 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
                 }
             }
 
-            // Fallback 2: Padded + Lanczos-upscaled + Unsharp-Masked pass for low-quality,
-            // blurry, pixelated, or tightly cropped text (helps distinguish E/F, O/0, dots, names).
-            if blocks.isEmpty || Self.hasLowConfidence(blocks, threshold: 0.72),
+            // Fallback 2: Upscaled + sharpened pass for blurry/low-res/tightly-cropped text
+            if blocks.isEmpty || Self.averageConfidence(blocks) < 0.62,
                let enhanced = Self.upscaleAndSharpenForLowQuality(image) {
                 usedHighAccuracyRetry = true
                 if let (enhancedBlocks, _) = try? Self.performPass(
                     on: enhanced,
                     recognitionLevel: .accurate,
                     usesLanguageCorrection: false,
-                    automaticallyDetectsLanguage: true,
-                    recognitionLanguages: [],
-                    customWords: [],
+                    automaticallyDetectsLanguage: false,
+                    recognitionLanguages: preferredLangs,
+                    customWords: options.customWords,
                     detectQRCodes: false
                 ) {
                     if !enhancedBlocks.isEmpty &&
@@ -93,29 +92,41 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
                 }
             }
 
-            // Fallback 3: Deskew if horizon angle is tilted and confidence is still low
-            if blocks.isEmpty || Self.averageConfidence(blocks) < 0.65,
-               let deskewed = Self.deskewedImageIfNeeded(image) {
+            // Fallback 3 (only when STILL empty): auto-detect non-Latin scripts (e.g. Marathi, Japanese)
+            if blocks.isEmpty && options.automaticLanguageDetection {
                 usedHighAccuracyRetry = true
-                if let (deskewedBlocks, _) = try? Self.performPass(
-                    on: deskewed,
+                if let (autoBlocks, _) = try? Self.performPass(
+                    on: image,
                     recognitionLevel: .accurate,
                     usesLanguageCorrection: true,
                     automaticallyDetectsLanguage: true,
                     recognitionLanguages: [],
                     customWords: options.customWords,
                     detectQRCodes: false
-                ) {
-                    if !deskewedBlocks.isEmpty &&
-                        (blocks.isEmpty || Self.averageConfidence(deskewedBlocks) > Self.averageConfidence(blocks)) {
-                        blocks = deskewedBlocks
-                        primaryError = nil
-                    }
+                ), !autoBlocks.isEmpty {
+                    blocks = autoBlocks
+                    primaryError = nil
                 }
             }
 
-            // Fallback 4–7: Multi-variant CoreImage preprocessing for wallpaper text,
-            // light-on-dark, dark-on-colored, and low-contrast stylized fonts.
+            // Fallback 4 (only when STILL empty): deskew tilted image
+            if blocks.isEmpty, let deskewed = Self.deskewedImageIfNeeded(image) {
+                usedHighAccuracyRetry = true
+                if let (deskewedBlocks, _) = try? Self.performPass(
+                    on: deskewed,
+                    recognitionLevel: .accurate,
+                    usesLanguageCorrection: true,
+                    automaticallyDetectsLanguage: options.automaticLanguageDetection,
+                    recognitionLanguages: options.automaticLanguageDetection ? [] : preferredLangs,
+                    customWords: options.customWords,
+                    detectQRCodes: false
+                ), !deskewedBlocks.isEmpty {
+                    blocks = deskewedBlocks
+                    primaryError = nil
+                }
+            }
+
+            // Fallback 5–8 (only when STILL empty): wallpaper contrast/invert variants
             if blocks.isEmpty {
                 usedHighAccuracyRetry = true
                 for variant in Self.wallpaperEnhancementVariants(for: image) {
@@ -123,8 +134,8 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
                         on: variant,
                         recognitionLevel: .accurate,
                         usesLanguageCorrection: false,
-                        automaticallyDetectsLanguage: true,
-                        recognitionLanguages: [],
+                        automaticallyDetectsLanguage: options.automaticLanguageDetection,
+                        recognitionLanguages: options.automaticLanguageDetection ? [] : preferredLangs,
                         customWords: [],
                         detectQRCodes: false
                     ) {
@@ -137,7 +148,7 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
                 }
             }
 
-            // Last-resort normalized sRGB padded pass if Vision rejected the raw CGImage format/size
+            // Last-resort normalized sRGB padded pass
             if blocks.isEmpty, let normalized = Self.normalizedSRGBImage(image) {
                 usedHighAccuracyRetry = true
                 if let (normBlocks, _) = try? Self.performPass(
@@ -145,7 +156,7 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
                     recognitionLevel: .accurate,
                     usesLanguageCorrection: true,
                     automaticallyDetectsLanguage: false,
-                    recognitionLanguages: options.recognitionLanguages.isEmpty ? ["en-US"] : options.recognitionLanguages,
+                    recognitionLanguages: preferredLangs,
                     customWords: [],
                     detectQRCodes: false
                 ) {
