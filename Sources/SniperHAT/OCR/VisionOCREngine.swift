@@ -24,33 +24,44 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
             let primaryCorrection = !options.fastRecognition
             let primaryAutoDetect = options.automaticLanguageDetection && !options.fastRecognition
 
-            let (primaryBlocks, qrURLs) = try Self.performPass(
-                on: image,
-                recognitionLevel: primaryLevel,
-                usesLanguageCorrection: primaryCorrection,
-                automaticallyDetectsLanguage: primaryAutoDetect,
-                recognitionLanguages: (!options.automaticLanguageDetection || options.fastRecognition) ? options.recognitionLanguages : [],
-                customWords: options.customWords,
-                detectQRCodes: options.detectQRCodes
-            )
+            var blocks: [OCRTextBlock] = []
+            var qrURLs: [URL] = []
+            var primaryError: Error?
 
-            var blocks = primaryBlocks
+            do {
+                (blocks, qrURLs) = try Self.performPass(
+                    on: image,
+                    recognitionLevel: primaryLevel,
+                    usesLanguageCorrection: primaryCorrection,
+                    automaticallyDetectsLanguage: primaryAutoDetect,
+                    recognitionLanguages: (!options.automaticLanguageDetection || options.fastRecognition) ? options.recognitionLanguages : [],
+                    customWords: options.customWords,
+                    detectQRCodes: options.detectQRCodes
+                )
+            } catch {
+                primaryError = error
+            }
 
-            // Fallback 1: Accurate + automatic language detection when primary pass is empty
-            // or has low confidence (e.g. blurry/low-quality image, small text, or non-Latin scripts).
+            // Fallback 1: Accurate + automatic language detection when primary pass failed,
+            // is empty, or has low confidence.
             if blocks.isEmpty || (options.fastRecognition && Self.hasLowConfidence(blocks, threshold: 0.72)) {
-                let (accurateBlocks, _) = try Self.performPass(
+                if let (accurateBlocks, fallbackQR) = try? Self.performPass(
                     on: image,
                     recognitionLevel: .accurate,
                     usesLanguageCorrection: true,
                     automaticallyDetectsLanguage: true,
                     recognitionLanguages: [],
                     customWords: options.customWords,
-                    detectQRCodes: false
-                )
-                if !accurateBlocks.isEmpty &&
-                    (blocks.isEmpty || Self.averageConfidence(accurateBlocks) >= Self.averageConfidence(blocks) - 0.05) {
-                    blocks = accurateBlocks
+                    detectQRCodes: options.detectQRCodes && qrURLs.isEmpty
+                ) {
+                    if qrURLs.isEmpty { qrURLs = fallbackQR }
+                    if !accurateBlocks.isEmpty &&
+                        (blocks.isEmpty || Self.averageConfidence(accurateBlocks) >= Self.averageConfidence(blocks) - 0.05) {
+                        blocks = accurateBlocks
+                        primaryError = nil
+                    } else if primaryError != nil {
+                        primaryError = nil
+                    }
                 }
             }
 
@@ -58,18 +69,22 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
             // blurry, pixelated, or tightly cropped text (helps distinguish E/F, O/0, dots, names).
             if blocks.isEmpty || Self.hasLowConfidence(blocks, threshold: 0.72),
                let enhanced = Self.upscaleAndSharpenForLowQuality(image) {
-                let (enhancedBlocks, _) = try Self.performPass(
+                if let (enhancedBlocks, _) = try? Self.performPass(
                     on: enhanced,
                     recognitionLevel: .accurate,
                     usesLanguageCorrection: false,
                     automaticallyDetectsLanguage: true,
                     recognitionLanguages: [],
-                    customWords: options.customWords,
+                    customWords: [],
                     detectQRCodes: false
-                )
-                if !enhancedBlocks.isEmpty &&
-                    (blocks.isEmpty || Self.averageConfidence(enhancedBlocks) > Self.averageConfidence(blocks)) {
-                    blocks = enhancedBlocks
+                ) {
+                    if !enhancedBlocks.isEmpty &&
+                        (blocks.isEmpty || Self.averageConfidence(enhancedBlocks) > Self.averageConfidence(blocks)) {
+                        blocks = enhancedBlocks
+                        primaryError = nil
+                    } else if primaryError != nil {
+                        primaryError = nil
+                    }
                 }
             }
 
@@ -77,20 +92,42 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
             // light-on-dark, dark-on-colored, and low-contrast stylized fonts.
             if blocks.isEmpty {
                 for variant in Self.wallpaperEnhancementVariants(for: image) {
-                    let (variantBlocks, _) = try Self.performPass(
+                    if let (variantBlocks, _) = try? Self.performPass(
                         on: variant,
                         recognitionLevel: .accurate,
                         usesLanguageCorrection: false,
                         automaticallyDetectsLanguage: true,
                         recognitionLanguages: [],
-                        customWords: options.customWords,
+                        customWords: [],
                         detectQRCodes: false
-                    )
-                    if !variantBlocks.isEmpty {
-                        blocks = variantBlocks
-                        break
+                    ) {
+                        primaryError = nil
+                        if !variantBlocks.isEmpty {
+                            blocks = variantBlocks
+                            break
+                        }
                     }
                 }
+            }
+
+            // Last-resort normalized sRGB padded pass if Vision rejected the raw CGImage format/size
+            if blocks.isEmpty, let normalized = Self.normalizedSRGBImage(image) {
+                if let (normBlocks, _) = try? Self.performPass(
+                    on: normalized,
+                    recognitionLevel: .accurate,
+                    usesLanguageCorrection: true,
+                    automaticallyDetectsLanguage: false,
+                    recognitionLanguages: options.recognitionLanguages.isEmpty ? ["en-US"] : options.recognitionLanguages,
+                    customWords: [],
+                    detectQRCodes: false
+                ) {
+                    primaryError = nil
+                    blocks = normBlocks
+                }
+            }
+
+            if let primaryError, blocks.isEmpty {
+                throw primaryError
             }
 
             let rawText = blocks.map(\.text).joined(separator: "\n")
@@ -247,8 +284,30 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
     }
 
     private static func padImage(_ image: CIImage, padding: CGFloat) -> CIImage {
-        let targetExtent = image.extent.insetBy(dx: -padding, dy: -padding)
+        let targetExtent = image.extent.insetBy(dx: -padding, dy: -padding).integral
         return image.clampedToExtent().cropped(to: targetExtent)
+    }
+
+    private static func normalizedSRGBImage(_ image: CGImage) -> CGImage? {
+        let pad = 32
+        let width = max(64, image.width + pad * 2)
+        let height = max(64, image.height + pad * 2)
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                  data: nil,
+                  width: width,
+                  height: height,
+                  bitsPerComponent: 8,
+                  bytesPerRow: 0,
+                  space: colorSpace,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else {
+            return nil
+        }
+        ctx.setFillColor(CGColor(gray: 0.5, alpha: 1.0))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        ctx.draw(image, in: CGRect(x: pad, y: pad, width: image.width, height: image.height))
+        return ctx.makeImage()
     }
 
     private static func upscaleIfNeeded(_ image: CIImage, sourceWidth: Int, sourceHeight: Int) -> CIImage {
