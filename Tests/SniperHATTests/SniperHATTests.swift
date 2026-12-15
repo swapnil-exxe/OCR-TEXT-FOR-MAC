@@ -389,4 +389,56 @@ struct SniperHATTests {
         #expect(result.rawText.localizedCaseInsensitiveContains("Faint"))
         #expect(result.rawText.contains("123"))
     }
+
+    @Test("60-line benchmark preserves line count, numbering, mixed case, and repeated lines")
+    func sixtyLineBenchmarkPreservation() async throws {
+        let width = 2400
+        let height = 1800
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: width,
+            pixelsHigh: height,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor.white.setFill()
+        NSRect(x: 0, y: 0, width: width, height: height).fill()
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedSystemFont(ofSize: 18, weight: .regular),
+            .foregroundColor: NSColor.black
+        ]
+        let sampleLine = "SniperHAT performance benchmark line with numbers 1234567890 and mixedCaseText."
+        for i in 0..<60 {
+            let y = CGFloat(height) - 30 - CGFloat(i) * 26
+            ("\(i + 1). \(sampleLine)" as NSString).draw(at: NSPoint(x: 24, y: y), withAttributes: attrs)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+
+        let cg = try #require(rep.cgImage)
+        let engine = VisionOCREngine()
+        let options = OCROptions(
+            fastRecognition: true,
+            automaticLanguageDetection: false,
+            recognitionLanguages: ["en-US"],
+            customWords: ["SniperHAT", "mixedCaseText"],
+            detectQRCodes: false
+        )
+        let ocrResult = try await engine.recognize(image: cg, options: options)
+        let formatted = TextFormatter.format(result: ocrResult, ignoreLineBreaks: false, tableMode: .automatic)
+        let lines = formatted.components(separatedBy: "\n").filter { !$0.isEmpty }
+        print("[60-LINE] count=\(lines.count) chars=\(formatted.count) first=\(lines.first ?? "nil") last=\(lines.last ?? "nil")")
+
+        #expect(lines.count == 60)
+        #expect(lines.first?.contains("SniperHAT") == true)
+        #expect(lines.first?.contains("mixedCaseText.") == true)
+        #expect(lines.last?.contains("SniperHAT performance benchmark line with numbers 1234567890 and mixedCaseText.") == true)
+        #expect(lines.filter { $0.contains("123456789") }.count == 60)
+    }
 }

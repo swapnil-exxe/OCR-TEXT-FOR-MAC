@@ -1,12 +1,28 @@
 import CoreGraphics
 import CoreImage
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 import Vision
 
 final class VisionOCREngine: OCREngine, @unchecked Sendable {
     let name = "Apple Vision"
 
     private static let sharedCIContext = CIContext(options: [.useSoftwareRenderer: false])
+    private static let accurateStateLock = NSLock()
+    private static var accurateDisabledForSession = false
+
+    private static var isAccurateDisabled: Bool {
+        accurateStateLock.lock()
+        defer { accurateStateLock.unlock() }
+        return accurateDisabledForSession
+    }
+
+    private static func markAccurateDisabled() {
+        accurateStateLock.lock()
+        accurateDisabledForSession = true
+        accurateStateLock.unlock()
+    }
 
     private static let cachedLanguages: [String] = {
         let request = VNRecognizeTextRequest()
@@ -24,7 +40,8 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
         }
         return try await Task.detached(priority: .userInitiated) {
             let quality = Self.assessImageQuality(image)
-            let useFastPrimary = options.fastRecognition && !quality.isTiny && !quality.isLowContrast
+            let accurateAllowed = !Self.isAccurateDisabled
+            let useFastPrimary = !accurateAllowed || (options.fastRecognition && !quality.isTiny && !quality.isLowContrast)
             let primaryLevel: VNRequestTextRecognitionLevel = useFastPrimary ? .fast : .accurate
             let primaryCorrection = !useFastPrimary
             let preferredLangs = options.recognitionLanguages.isEmpty ? ["en-US"] : options.recognitionLanguages
@@ -33,6 +50,7 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
             var qrURLs: [URL] = []
             var primaryError: Error?
             var usedHighAccuracyRetry = !useFastPrimary && options.fastRecognition
+            var accurateEngineFailed = !accurateAllowed
 
             do {
                 (blocks, qrURLs) = try Self.performPass(
@@ -46,21 +64,26 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
                 )
             } catch {
                 primaryError = error
+                if primaryLevel == .accurate {
+                    accurateEngineFailed = true
+                    Self.markAccurateDisabled()
+                }
             }
 
             // Fallback 1: Accurate pass using configured language when primary pass is empty,
             // overall confidence is low (< 0.72), or any block is uncertain (< 0.50).
-            if blocks.isEmpty || (useFastPrimary && Self.hasLowConfidence(blocks, threshold: 0.72)) {
+            if !accurateEngineFailed && (blocks.isEmpty || (useFastPrimary && Self.hasLowConfidence(blocks, threshold: 0.72))) {
                 usedHighAccuracyRetry = true
-                if let (accurateBlocks, fallbackQR) = try? Self.performPass(
-                    on: image,
-                    recognitionLevel: .accurate,
-                    usesLanguageCorrection: true,
-                    automaticallyDetectsLanguage: false,
-                    recognitionLanguages: preferredLangs,
-                    customWords: options.customWords,
-                    detectQRCodes: options.detectQRCodes && qrURLs.isEmpty
-                ) {
+                do {
+                    let (accurateBlocks, fallbackQR) = try Self.performPass(
+                        on: image,
+                        recognitionLevel: .accurate,
+                        usesLanguageCorrection: true,
+                        automaticallyDetectsLanguage: false,
+                        recognitionLanguages: preferredLangs,
+                        customWords: options.customWords,
+                        detectQRCodes: options.detectQRCodes && qrURLs.isEmpty
+                    )
                     if qrURLs.isEmpty { qrURLs = fallbackQR }
                     if Self.isBetterCandidate(accurateBlocks, than: blocks) {
                         blocks = accurateBlocks
@@ -68,33 +91,40 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
                     } else if primaryError != nil {
                         primaryError = nil
                     }
+                } catch {
+                    accurateEngineFailed = true
+                    Self.markAccurateDisabled()
                 }
             }
 
             // Fallback 2: Upscaled + sharpened pass for blurry/low-res/tightly-cropped text
-            if blocks.isEmpty || Self.averageConfidence(blocks) < 0.65,
+            if !accurateEngineFailed && (blocks.isEmpty || Self.averageConfidence(blocks) < 0.65),
                let enhanced = Self.upscaleAndSharpenForLowQuality(image) {
                 usedHighAccuracyRetry = true
-                if let (enhancedBlocks, _) = try? Self.performPass(
-                    on: enhanced,
-                    recognitionLevel: .accurate,
-                    usesLanguageCorrection: false,
-                    automaticallyDetectsLanguage: false,
-                    recognitionLanguages: preferredLangs,
-                    customWords: options.customWords,
-                    detectQRCodes: false
-                ) {
+                do {
+                    let (enhancedBlocks, _) = try Self.performPass(
+                        on: enhanced,
+                        recognitionLevel: .accurate,
+                        usesLanguageCorrection: false,
+                        automaticallyDetectsLanguage: false,
+                        recognitionLanguages: preferredLangs,
+                        customWords: options.customWords,
+                        detectQRCodes: false
+                    )
                     if Self.isBetterCandidate(enhancedBlocks, than: blocks) {
                         blocks = enhancedBlocks
                         primaryError = nil
                     } else if primaryError != nil {
                         primaryError = nil
                     }
+                } catch {
+                    accurateEngineFailed = true
+                    Self.markAccurateDisabled()
                 }
             }
 
             // Fallback 3 (only when STILL empty): auto-detect non-Latin scripts (e.g. Marathi, Japanese)
-            if blocks.isEmpty && options.automaticLanguageDetection {
+            if !accurateEngineFailed && blocks.isEmpty && options.automaticLanguageDetection {
                 usedHighAccuracyRetry = true
                 if let (autoBlocks, _) = try? Self.performPass(
                     on: image,
@@ -111,7 +141,7 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
             }
 
             // Fallback 4 (only when STILL empty): deskew tilted image
-            if blocks.isEmpty, let deskewed = Self.deskewedImageIfNeeded(image) {
+            if !accurateEngineFailed && blocks.isEmpty, let deskewed = Self.deskewedImageIfNeeded(image) {
                 usedHighAccuracyRetry = true
                 if let (deskewedBlocks, _) = try? Self.performPass(
                     on: deskewed,
@@ -128,7 +158,7 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
             }
 
             // Fallback 5–8 (only when STILL empty): wallpaper contrast/invert variants
-            if blocks.isEmpty {
+            if !accurateEngineFailed && blocks.isEmpty {
                 usedHighAccuracyRetry = true
                 for variant in Self.wallpaperEnhancementVariants(for: image) {
                     if let (variantBlocks, _) = try? Self.performPass(
@@ -149,8 +179,8 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
                 }
             }
 
-            // Last-resort normalized sRGB padded pass
-            if blocks.isEmpty, let normalized = Self.normalizedSRGBImage(image) {
+            // Last-resort normalized sRGB padded pass (and .fast fallback if .accurate hit an E5RT/ANE error)
+            if !accurateEngineFailed && blocks.isEmpty, let normalized = Self.normalizedSRGBImage(image) {
                 usedHighAccuracyRetry = true
                 if let (normBlocks, _) = try? Self.performPass(
                     on: normalized,
@@ -164,6 +194,32 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
                     primaryError = nil
                     blocks = normBlocks
                 }
+            }
+
+            if blocks.isEmpty && (primaryLevel == .accurate || accurateEngineFailed) {
+                if let (fastFallbackBlocks, fastQR) = try? Self.performPass(
+                    on: image,
+                    recognitionLevel: .fast,
+                    usesLanguageCorrection: false,
+                    automaticallyDetectsLanguage: false,
+                    recognitionLanguages: preferredLangs,
+                    customWords: options.customWords,
+                    detectQRCodes: options.detectQRCodes && qrURLs.isEmpty
+                ) {
+                    if qrURLs.isEmpty { qrURLs = fastQR }
+                    primaryError = nil
+                    blocks = fastFallbackBlocks
+                }
+            }
+
+            // If Apple Vision .accurate failed (e.g. E5RT/ANE error) and .fast has low confidence or missed text,
+            // use local Tesseract 5 (if installed) via in-memory stdin PNG (no disk writes).
+            if accurateEngineFailed && (blocks.isEmpty || Self.averageConfidence(blocks) < 0.65),
+               preferredLangs.first?.hasPrefix("en") == true,
+               let tessBlocks = Self.tryLocalTesseractFallback(image: image),
+               !tessBlocks.isEmpty {
+                blocks = tessBlocks
+                primaryError = nil
             }
 
             if let primaryError, blocks.isEmpty {
@@ -480,5 +536,55 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
         straighten.setValue(-angle, forKey: kCIInputAngleKey)
         guard let output = straighten.outputImage else { return nil }
         return sharedCIContext.createCGImage(output, from: output.extent.integral)
+    }
+
+    private static func tryLocalTesseractFallback(image: CGImage) -> [OCRTextBlock]? {
+        let candidates = ["/opt/homebrew/bin/tesseract", "/usr/local/bin/tesseract"]
+        guard let binary = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+            return nil
+        }
+        let pngData = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(pngData, UTType.png.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(dest, image, nil)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: binary)
+        process.arguments = ["stdin", "stdout", "--oem", "1", "--psm", "6", "-l", "eng", "--loglevel", "OFF"]
+        let inPipe = Pipe()
+        let outPipe = Pipe()
+        process.standardInput = inPipe
+        process.standardOutput = outPipe
+        process.standardError = Pipe()
+
+        do {
+            try process.run()
+            inPipe.fileHandleForWriting.write(pngData as Data)
+            try? inPipe.fileHandleForWriting.close()
+            let outputData = outPipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0,
+                  let text = String(data: outputData, encoding: .utf8) else {
+                return nil
+            }
+            let lines = text
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            guard !lines.isEmpty else { return nil }
+            let step = 1.0 / Double(max(lines.count, 1))
+            return lines.enumerated().map { idx, line in
+                let y = max(0, 1.0 - Double(idx + 1) * step)
+                return OCRTextBlock(
+                    text: line,
+                    boundingBox: CGRect(x: 0.02, y: y, width: 0.96, height: step * 0.8),
+                    confidence: 0.80
+                )
+            }
+        } catch {
+            return nil
+        }
     }
 }

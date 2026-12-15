@@ -114,16 +114,16 @@ private struct CaptureReviewView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Image(systemName: layout == .diagramOrChart ? "chart.xyaxis.line" : "exclamationmark.triangle.fill")
-                    .foregroundStyle(layout == .diagramOrChart ? Color.accentColor : Color.orange)
+                Image(systemName: layout == .diagramOrChart ? "chart.xyaxis.line" : "doc.text.magnifyingglass")
+                    .foregroundStyle(Color.accentColor)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(layout == .diagramOrChart
                         ? "Diagram / Chart Detected"
-                        : "Low OCR Confidence (\(Int(round(averageConfidence * 100)))%)")
+                        : "Review & Refine Capture")
                         .font(.headline)
                     Text(layout == .diagramOrChart
                         ? "You can copy the extracted labels, the original diagram image, or both."
-                        : "Some characters may be uncertain. Review or retry at higher accuracy before pasting.")
+                        : "Inspect or edit the recognized text, or retry at higher accuracy if anything looks incomplete.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

@@ -462,28 +462,20 @@ final class AppState: ObservableObject {
         let duration: TimeInterval
 
         if layout == .diagramOrChart {
-            toastTitle = "Diagram text copied • \(confidenceLevel.rawValue)"
-            toastStyle = confidenceLevel == .low ? .warning : .success
+            toastTitle = "Diagram text copied"
+            toastStyle = .success
             actionLabel = sourceImage != nil ? "Options" : nil
-            duration = 3.5
+            duration = 3.2
+        } else if confidenceLevel == .low {
+            toastTitle = "Text copied"
+            toastStyle = .info
+            actionLabel = sourceImage != nil ? "Review / Retry" : nil
+            duration = 3.0
         } else {
-            switch confidenceLevel {
-            case .high:
-                toastTitle = "Text copied • High Confidence"
-                toastStyle = .success
-                actionLabel = sourceImage != nil ? "Review" : nil
-                duration = 2.4
-            case .medium:
-                toastTitle = "Text copied • Medium Confidence"
-                toastStyle = .info
-                actionLabel = sourceImage != nil ? "Review / Retry" : nil
-                duration = 3.2
-            case .low:
-                toastTitle = "Text copied • Low Confidence (Uncertain)"
-                toastStyle = .warning
-                actionLabel = sourceImage != nil ? "Review / Retry" : nil
-                duration = 4.2
-            }
+            toastTitle = "Text copied"
+            toastStyle = .success
+            actionLabel = sourceImage != nil ? "Review" : nil
+            duration = 2.2
         }
 
         HUDToastController.shared.show(
