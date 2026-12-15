@@ -26,12 +26,13 @@ enum DisplayGeometry {
         let standardized = localAppKitRect.standardized
         guard standardized.width >= 4, standardized.height >= 4 else { return nil }
 
-        // Flip Y from bottom-left (AppKit) to top-left (ScreenCaptureKit / CG)
-        let topLeftY = screen.frame.height - standardized.maxY
-        let clampedX = max(0, min(standardized.minX, screen.frame.width - 1))
+        // Pad outward by 2 pt (clamped to screen) so edge glyphs/ascenders are not clipped by 1px rounding
+        let padded = standardized.insetBy(dx: -2, dy: -2)
+        let topLeftY = screen.frame.height - padded.maxY
+        let clampedX = max(0, min(padded.minX, screen.frame.width - 1))
         let clampedY = max(0, min(topLeftY, screen.frame.height - 1))
-        let clampedW = min(standardized.width, screen.frame.width - clampedX)
-        let clampedH = min(standardized.height, screen.frame.height - clampedY)
+        let clampedW = min(padded.width, screen.frame.width - clampedX)
+        let clampedH = min(padded.height, screen.frame.height - clampedY)
 
         guard clampedW >= 4, clampedH >= 4 else { return nil }
 

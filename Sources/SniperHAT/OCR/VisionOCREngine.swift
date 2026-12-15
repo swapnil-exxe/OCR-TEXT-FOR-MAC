@@ -19,7 +19,10 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
     }
 
     func recognize(image: CGImage, options: OCROptions) async throws -> OCRResult {
-        try await Task.detached(priority: .userInitiated) {
+        guard image.width >= 4 && image.height >= 4 else {
+            throw OCREngineError.invalidImage
+        }
+        return try await Task.detached(priority: .userInitiated) {
             let quality = Self.assessImageQuality(image)
             let useFastPrimary = options.fastRecognition && !quality.isTiny && !quality.isLowContrast
             let primaryLevel: VNRequestTextRecognitionLevel = useFastPrimary ? .fast : .accurate
@@ -45,9 +48,9 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
                 primaryError = error
             }
 
-            // Fallback 1: Accurate pass using configured language when primary pass is empty
-            // or overall confidence is genuinely low (< 0.65).
-            if blocks.isEmpty || (useFastPrimary && Self.averageConfidence(blocks) < 0.65) {
+            // Fallback 1: Accurate pass using configured language when primary pass is empty,
+            // overall confidence is low (< 0.72), or any block is uncertain (< 0.50).
+            if blocks.isEmpty || (useFastPrimary && Self.hasLowConfidence(blocks, threshold: 0.72)) {
                 usedHighAccuracyRetry = true
                 if let (accurateBlocks, fallbackQR) = try? Self.performPass(
                     on: image,
@@ -59,8 +62,7 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
                     detectQRCodes: options.detectQRCodes && qrURLs.isEmpty
                 ) {
                     if qrURLs.isEmpty { qrURLs = fallbackQR }
-                    if !accurateBlocks.isEmpty &&
-                        (blocks.isEmpty || Self.averageConfidence(accurateBlocks) >= Self.averageConfidence(blocks) - 0.05) {
+                    if Self.isBetterCandidate(accurateBlocks, than: blocks) {
                         blocks = accurateBlocks
                         primaryError = nil
                     } else if primaryError != nil {
@@ -70,7 +72,7 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
             }
 
             // Fallback 2: Upscaled + sharpened pass for blurry/low-res/tightly-cropped text
-            if blocks.isEmpty || Self.averageConfidence(blocks) < 0.62,
+            if blocks.isEmpty || Self.averageConfidence(blocks) < 0.65,
                let enhanced = Self.upscaleAndSharpenForLowQuality(image) {
                 usedHighAccuracyRetry = true
                 if let (enhancedBlocks, _) = try? Self.performPass(
@@ -82,8 +84,7 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
                     customWords: options.customWords,
                     detectQRCodes: false
                 ) {
-                    if !enhancedBlocks.isEmpty &&
-                        (blocks.isEmpty || Self.averageConfidence(enhancedBlocks) > Self.averageConfidence(blocks)) {
+                    if Self.isBetterCandidate(enhancedBlocks, than: blocks) {
                         blocks = enhancedBlocks
                         primaryError = nil
                     } else if primaryError != nil {
@@ -398,9 +399,27 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
         let isLowContrast: Bool
     }
 
+    private static func isBetterCandidate(_ candidate: [OCRTextBlock], than current: [OCRTextBlock]) -> Bool {
+        guard !candidate.isEmpty else { return false }
+        if current.isEmpty { return true }
+
+        let candAvg = Double(averageConfidence(candidate))
+        let currAvg = Double(averageConfidence(current))
+        // Do not replace a readable result with pure low-confidence noise
+        if candAvg < 0.25 && currAvg >= 0.40 {
+            return false
+        }
+
+        let candChars = candidate.reduce(0) { $0 + $1.text.filter { !$0.isWhitespace }.count }
+        let currChars = current.reduce(0) { $0 + $1.text.filter { !$0.isWhitespace }.count }
+        let candScore = Double(candChars) * max(candAvg, 0.1)
+        let currScore = Double(currChars) * max(currAvg, 0.1)
+        return candScore > currScore * 1.02 || (candChars == currChars && candAvg > currAvg)
+    }
+
     private static func assessImageQuality(_ image: CGImage) -> ImageQualityAssessment {
         let isTiny = image.width < 220 || image.height < 64
-        let sampleSize = 16
+        let sampleSize = 32
         guard let graySpace = CGColorSpace(name: CGColorSpace.genericGrayGamma2_2),
               let ctx = CGContext(
                   data: nil,
@@ -418,16 +437,29 @@ final class VisionOCREngine: OCREngine, @unchecked Sendable {
         ctx.interpolationQuality = .low
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: sampleSize, height: sampleSize))
 
-        let ptr = data.bindMemory(to: UInt8.self, capacity: sampleSize * sampleSize)
-        var minLuma: UInt8 = 255
-        var maxLuma: UInt8 = 0
-        for i in 0..<(sampleSize * sampleSize) {
-            let v = ptr[i]
-            if v < minLuma { minLuma = v }
-            if v > maxLuma { maxLuma = v }
+        let count = sampleSize * sampleSize
+        let ptr = data.bindMemory(to: UInt8.self, capacity: count)
+        var sum = 0.0
+        for i in 0..<count {
+            sum += Double(ptr[i])
         }
-        let spread = Int(maxLuma) - Int(minLuma)
-        return ImageQualityAssessment(isTiny: isTiny, isLowContrast: spread < 70)
+        let mean = sum / Double(count)
+
+        var varianceSum = 0.0
+        var edgeSum = 0.0
+        for y in 0..<sampleSize {
+            for x in 0..<sampleSize {
+                let v = Double(ptr[y * sampleSize + x])
+                let diff = v - mean
+                varianceSum += diff * diff
+                if x + 1 < sampleSize {
+                    edgeSum += abs(v - Double(ptr[y * sampleSize + (x + 1)]))
+                }
+            }
+        }
+        let stdDev = sqrt(varianceSum / Double(count))
+        let edgeEnergy = edgeSum / Double(sampleSize * (sampleSize - 1))
+        return ImageQualityAssessment(isTiny: isTiny, isLowContrast: stdDev < 22.0 || edgeEnergy < 6.5)
     }
 
     private static func deskewedImageIfNeeded(_ image: CGImage) -> CGImage? {

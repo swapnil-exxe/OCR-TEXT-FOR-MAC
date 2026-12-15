@@ -15,6 +15,12 @@ enum OCRContentLayout: String, Sendable, Equatable {
     case diagramOrChart
 }
 
+enum OCRConfidenceLevel: String, Sendable, Equatable {
+    case high = "High"
+    case medium = "Medium"
+    case low = "Low"
+}
+
 struct OCRResult: Sendable {
     let rawText: String
     let blocks: [OCRTextBlock]
@@ -22,6 +28,7 @@ struct OCRResult: Sendable {
     let engineName: String
     let averageConfidence: Float
     let hasLowConfidenceBlocks: Bool
+    let confidenceLevel: OCRConfidenceLevel
     let usedHighAccuracyRetry: Bool
 
     init(
@@ -37,18 +44,27 @@ struct OCRResult: Sendable {
         self.blocks = blocks
         self.detectedQRURLs = detectedQRURLs
         self.engineName = engineName
+        let avg: Float
         if let averageConfidence {
-            self.averageConfidence = averageConfidence
+            avg = averageConfidence
         } else if blocks.isEmpty {
-            self.averageConfidence = 0
+            avg = 0
         } else {
-            self.averageConfidence = blocks.reduce(Float(0)) { $0 + $1.confidence } / Float(blocks.count)
+            avg = blocks.reduce(Float(0)) { $0 + $1.confidence } / Float(blocks.count)
         }
-        if let hasLowConfidenceBlocks {
-            self.hasLowConfidenceBlocks = hasLowConfidenceBlocks
+        self.averageConfidence = avg
+
+        let hasLow = hasLowConfidenceBlocks ?? blocks.contains { $0.confidence < 0.55 }
+        self.hasLowConfidenceBlocks = hasLow
+
+        if blocks.isEmpty || avg < 0.62 {
+            self.confidenceLevel = .low
+        } else if avg >= 0.82 && !hasLow {
+            self.confidenceLevel = .high
         } else {
-            self.hasLowConfidenceBlocks = blocks.contains { $0.confidence < 0.55 }
+            self.confidenceLevel = .medium
         }
+
         self.usedHighAccuracyRetry = usedHighAccuracyRetry
     }
 }

@@ -1,11 +1,13 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import os
 import ScreenCaptureKit
 
 enum ScreenCaptureError: LocalizedError {
     case permissionDenied
     case displayNotFound
+    case invalidCapturedImage
     case captureFailed(String)
 
     var errorDescription: String? {
@@ -13,7 +15,9 @@ enum ScreenCaptureError: LocalizedError {
         case .permissionDenied:
             return "Screen Recording permission is required to capture screen text."
         case .displayNotFound:
-            return "The selected display could not be found."
+            return "The selected display changed or is unavailable. Please try again."
+        case .invalidCapturedImage:
+            return "The captured region is too small or unreadable. Select a slightly larger area."
         case .captureFailed(let reason):
             return "Screen capture failed: \(reason)"
         }
@@ -21,6 +25,7 @@ enum ScreenCaptureError: LocalizedError {
 }
 
 final class ScreenCaptureService: @unchecked Sendable {
+    private static let logger = Logger(subsystem: "com.sniperhat.app", category: "ScreenCapture")
     private let lock = NSLock()
     private var cachedDisplays: [CGDirectDisplayID: SCDisplay] = [:]
     private var cachedSelfApp: SCRunningApplication?
@@ -116,11 +121,20 @@ final class ScreenCaptureService: @unchecked Sendable {
         config.scalesToFit = false
         config.showsCursor = false
 
+        let startTime = CFAbsoluteTimeGetCurrent()
         do {
-            return try await SCScreenshotManager.captureImage(
+            let image = try await SCScreenshotManager.captureImage(
                 contentFilter: filter,
                 configuration: config
             )
+            let elapsedMs = Int((CFAbsoluteTimeGetCurrent() - startTime) * 1000)
+            Self.logger.debug("Captured region \(image.width)x\(image.height) display=\(region.displayID) scale=\(region.scaleFactor, format: .fixed(precision: 1)) durationMs=\(elapsedMs)")
+            guard image.width >= 8, image.height >= 8 else {
+                throw ScreenCaptureError.invalidCapturedImage
+            }
+            return image
+        } catch let capErr as ScreenCaptureError {
+            throw capErr
         } catch {
             if PermissionService.isPermissionDeniedError(error) {
                 throw ScreenCaptureError.permissionDenied

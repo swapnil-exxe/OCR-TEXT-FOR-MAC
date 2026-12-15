@@ -250,7 +250,7 @@ final class AppState: ObservableObject {
                 let image: CGImage?
                 let layout: OCRContentLayout
                 let averageConfidence: Float
-                let hasLowConfidence: Bool
+                let confidenceLevel: OCRConfidenceLevel
                 let qrURLs: [URL]
                 let error: Error?
             }
@@ -276,7 +276,7 @@ final class AppState: ObservableObject {
                                 image: regions.count == 1 ? image : nil,
                                 layout: formattedResult.layout,
                                 averageConfidence: result.averageConfidence,
-                                hasLowConfidence: result.hasLowConfidenceBlocks,
+                                confidenceLevel: result.confidenceLevel,
                                 qrURLs: result.detectedQRURLs,
                                 error: nil
                             )
@@ -287,7 +287,7 @@ final class AppState: ObservableObject {
                                 image: nil,
                                 layout: .prose,
                                 averageConfidence: 0,
-                                hasLowConfidence: false,
+                                confidenceLevel: .low,
                                 qrURLs: [],
                                 error: error
                             )
@@ -314,7 +314,12 @@ final class AppState: ObservableObject {
             let singleImage = orderedResults.count == 1 ? orderedResults[0].image : nil
             let primaryLayout: OCRContentLayout = orderedResults.count == 1 ? orderedResults[0].layout : .prose
             let minConfidence = orderedResults.compactMap { $0.text != nil ? $0.averageConfidence : nil }.min() ?? 1.0
-            let anyLowConfidence = orderedResults.contains { $0.text != nil && ($0.hasLowConfidence || $0.averageConfidence < 0.65) }
+            let overallLevel: OCRConfidenceLevel = {
+                let levels = orderedResults.compactMap { $0.text != nil ? $0.confidenceLevel : nil }
+                if levels.contains(.low) { return .low }
+                if levels.contains(.medium) { return .medium }
+                return .high
+            }()
 
             let combined = texts.joined(separator: "\n\n")
             guard !combined.isEmpty else {
@@ -342,13 +347,24 @@ final class AppState: ObservableObject {
                 sourceImage: singleImage,
                 layout: primaryLayout,
                 averageConfidence: minConfidence,
-                isLowConfidence: anyLowConfidence
+                confidenceLevel: overallLevel
             )
         } catch let capErr as ScreenCaptureError {
             switch capErr {
             case .permissionDenied:
                 permissions.refreshStatus()
                 showPermissionGuide()
+            case .invalidCapturedImage:
+                SoundAndNotificationService.shared.playErrorSoundIfEnabled()
+                HUDToastController.shared.show(
+                    title: "Invalid or Tiny Region",
+                    subtitle: capErr.localizedDescription,
+                    style: .warning,
+                    duration: 3.0,
+                    actionTitle: "Try Again"
+                ) { [weak self] in
+                    self?.startScreenCapture(multiRegion: multiRegion, runAutomation: runAutomation)
+                }
             case .displayNotFound, .captureFailed:
                 captureService.invalidateDisplayCache()
                 SoundAndNotificationService.shared.playErrorSoundIfEnabled()
@@ -406,7 +422,7 @@ final class AppState: ObservableObject {
                 sourceImage: image,
                 layout: formattedResult.layout,
                 averageConfidence: result.averageConfidence,
-                isLowConfidence: result.hasLowConfidenceBlocks || result.averageConfidence < 0.65
+                confidenceLevel: result.confidenceLevel
             )
         } catch {
             showErrorToast(error.localizedDescription)
@@ -421,53 +437,70 @@ final class AppState: ObservableObject {
         sourceImage: CGImage? = nil,
         layout: OCRContentLayout = .prose,
         averageConfidence: Float = 1.0,
-        isLowConfidence: Bool = false
+        confidenceLevel: OCRConfidenceLevel = .high
     ) {
         // Always copy recognized text to the clipboard immediately so Paste (Cmd+V) pastes text.
         // For diagrams/charts, offer Options in the HUD to also copy the diagram image or both.
-        ClipboardService.shared.copyText(text)
+        guard ClipboardService.shared.copyText(text) else {
+            SoundAndNotificationService.shared.playErrorSoundIfEnabled()
+            HUDToastController.shared.show(
+                title: "Clipboard Copy Failed",
+                subtitle: "Could not write recognized text to the macOS clipboard.",
+                style: .error,
+                duration: 3.5
+            )
+            return
+        }
 
         let preview = text.count > 56
             ? String(text.prefix(56)).replacingOccurrences(of: "\n", with: " ") + "…"
             : text.replacingOccurrences(of: "\n", with: " ")
 
-        if layout == .diagramOrChart, let sourceImage {
-            HUDToastController.shared.show(
-                title: "Diagram text copied",
-                subtitle: preview,
-                style: .success,
-                duration: 3.5,
-                actionTitle: "Copy Image"
-            ) { [weak self] in
-                self?.openReviewWindow(
-                    text: text,
-                    image: sourceImage,
-                    layout: layout,
-                    averageConfidence: averageConfidence
-                )
-            }
-        } else if isLowConfidence, let sourceImage {
-            HUDToastController.shared.show(
-                title: "Text copied (Low Confidence)",
-                subtitle: preview,
-                style: .warning,
-                duration: 4.0,
-                actionTitle: "Review / Retry"
-            ) { [weak self] in
-                self?.openReviewWindow(
-                    text: text,
-                    image: sourceImage,
-                    layout: layout,
-                    averageConfidence: averageConfidence
-                )
-            }
+        let toastTitle: String
+        let toastStyle: HUDStyle
+        let actionLabel: String?
+        let duration: TimeInterval
+
+        if layout == .diagramOrChart {
+            toastTitle = "Diagram text copied • \(confidenceLevel.rawValue)"
+            toastStyle = confidenceLevel == .low ? .warning : .success
+            actionLabel = sourceImage != nil ? "Options" : nil
+            duration = 3.5
         } else {
-            HUDToastController.shared.show(
-                title: "Text copied",
-                subtitle: preview,
-                style: .success,
-                duration: 1.9
-            )
+            switch confidenceLevel {
+            case .high:
+                toastTitle = "Text copied • High Confidence"
+                toastStyle = .success
+                actionLabel = sourceImage != nil ? "Review" : nil
+                duration = 2.4
+            case .medium:
+                toastTitle = "Text copied • Medium Confidence"
+                toastStyle = .info
+                actionLabel = sourceImage != nil ? "Review / Retry" : nil
+                duration = 3.2
+            case .low:
+                toastTitle = "Text copied • Low Confidence (Uncertain)"
+                toastStyle = .warning
+                actionLabel = sourceImage != nil ? "Review / Retry" : nil
+                duration = 4.2
+            }
+        }
+
+        HUDToastController.shared.show(
+            title: toastTitle,
+            subtitle: preview,
+            style: toastStyle,
+            duration: duration,
+            actionTitle: actionLabel
+        ) { [weak self] in
+            if let sourceImage {
+                self?.openReviewWindow(
+                    text: text,
+                    image: sourceImage,
+                    layout: layout,
+                    averageConfidence: averageConfidence
+                )
+            }
         }
 
         // Run optional history, sound, notifications, and automation afterward without blocking

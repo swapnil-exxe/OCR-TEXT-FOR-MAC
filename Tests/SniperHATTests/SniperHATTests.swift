@@ -318,4 +318,75 @@ struct SniperHATTests {
         #expect(result.rawText.contains("[2026]"))
         #expect(result.rawText.contains("$4.25/kg"))
     }
+
+    @Test("OCRResult classifies High, Medium, and Low confidence accurately")
+    func ocrConfidenceLevelClassification() {
+        let high = OCRResult(
+            rawText: "Clear",
+            blocks: [OCRTextBlock(text: "Clear", boundingBox: .zero, confidence: 0.96)],
+            detectedQRURLs: [],
+            engineName: "Test"
+        )
+        #expect(high.confidenceLevel == .high)
+
+        let medium = OCRResult(
+            rawText: "Okay",
+            blocks: [OCRTextBlock(text: "Okay", boundingBox: .zero, confidence: 0.74)],
+            detectedQRURLs: [],
+            engineName: "Test"
+        )
+        #expect(medium.confidenceLevel == .medium)
+
+        let low = OCRResult(
+            rawText: "Unclear",
+            blocks: [OCRTextBlock(text: "Unclear", boundingBox: .zero, confidence: 0.42)],
+            detectedQRURLs: [],
+            engineName: "Test"
+        )
+        #expect(low.confidenceLevel == .low)
+    }
+
+    @Test("VisionOCREngine recovers faint and mildly blurry text")
+    func visionOCRFaintAndBlurryText() async throws {
+        let size = NSSize(width: 640, height: 140)
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(size.width),
+            pixelsHigh: Int(size.height),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor(white: 0.94, alpha: 1).setFill()
+        NSRect(origin: .zero, size: size).fill()
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 30, weight: .regular),
+            .foregroundColor: NSColor(white: 0.65, alpha: 1)
+        ]
+        ("Faint Sample 123" as NSString).draw(at: NSPoint(x: 36, y: 52), withAttributes: attrs)
+        NSGraphicsContext.restoreGraphicsState()
+
+        let ci = CIImage(cgImage: try #require(rep.cgImage))
+        let blurred = ci.applyingGaussianBlur(sigma: 1.1).cropped(to: ci.extent)
+        let ctx = CIContext()
+        let cg = try #require(ctx.createCGImage(blurred, from: blurred.extent))
+
+        let engine = VisionOCREngine()
+        let options = OCROptions(
+            fastRecognition: true,
+            automaticLanguageDetection: false,
+            recognitionLanguages: ["en-US"],
+            customWords: [],
+            detectQRCodes: false
+        )
+        let result = try await engine.recognize(image: cg, options: options)
+        #expect(result.rawText.localizedCaseInsensitiveContains("Faint"))
+        #expect(result.rawText.contains("123"))
+    }
 }
