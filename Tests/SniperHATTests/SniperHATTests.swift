@@ -441,4 +441,48 @@ struct SniperHATTests {
         #expect(lines.last?.contains("SniperHAT performance benchmark line with numbers 1234567890 and mixedCaseText.") == true)
         #expect(lines.filter { $0.contains("123456789") }.count == 60)
     }
+
+    @Test("TesseractOCREngine recognizes text via stdin TSV without disk writes")
+    func tesseractOCRLocalTest() async throws {
+        guard let binary = await TesseractManager.shared.tesseractBinaryPath else {
+            return
+        }
+        let size = NSSize(width: 620, height: 120)
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(size.width),
+            pixelsHigh: Int(size.height),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor.white.setFill()
+        NSRect(origin: .zero, size: size).fill()
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedSystemFont(ofSize: 22, weight: .regular),
+            .foregroundColor: NSColor.black
+        ]
+        ("[2026] Tesseract Local OCR" as NSString).draw(at: NSPoint(x: 24, y: 44), withAttributes: attrs)
+        NSGraphicsContext.restoreGraphicsState()
+
+        let tessDir = await TesseractManager.shared.tessdataDirectory.path
+        let engine = TesseractOCREngine(binaryPath: binary, tessdataPath: tessDir, languageCode: "eng")
+        let options = OCROptions(
+            fastRecognition: false,
+            automaticLanguageDetection: false,
+            recognitionLanguages: ["en-US"],
+            customWords: [],
+            detectQRCodes: false
+        )
+        let result = try await engine.recognize(image: try #require(rep.cgImage), options: options)
+        #expect(result.rawText.contains("Tesseract"))
+        #expect(result.rawText.contains("[2026]"))
+        #expect(!result.blocks.isEmpty)
+    }
 }

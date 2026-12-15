@@ -219,7 +219,7 @@ final class AppSettings: ObservableObject {
         self.tableDetectionMode = TableDetectionMode(rawValue: defaults.string(forKey: Keys.tableDetectionMode) ?? "") ?? .automatic
         self.customWordsText = defaults.string(forKey: Keys.customWordsText) ?? ""
 
-        self.useTesseractEngine = defaults.object(forKey: Keys.useTesseractEngine) as? Bool ?? false
+        self.useTesseractEngine = defaults.object(forKey: Keys.useTesseractEngine) as? Bool ?? TesseractManager.shared.isTesseractInstalled
         self.selectedTesseractLanguage = defaults.string(forKey: Keys.tesseractLanguage) ?? "eng"
 
         self.watchModeBehavior = WatchModeBehavior(rawValue: defaults.string(forKey: Keys.watchModeBehavior) ?? "") ?? .askFirst

@@ -1,7 +1,11 @@
 import AppKit
 import Combine
 import CoreGraphics
+import CoreImage
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+import Vision
 
 struct TesseractLanguagePack: Identifiable, Hashable, Sendable {
     let code: String
@@ -85,11 +89,19 @@ final class TesseractManager: ObservableObject {
     }
 
     func refreshInstalled() {
-        let contents = (try? FileManager.default.contentsOfDirectory(atPath: tessdataDirectory.path)) ?? []
-        let codes = contents
-            .filter { $0.hasSuffix(".traineddata") }
-            .map { String($0.dropLast(".traineddata".count)) }
-        installedCodes = Set(codes)
+        var codes = Set<String>()
+        let dirs = [
+            tessdataDirectory.path,
+            "/opt/homebrew/share/tessdata",
+            "/usr/local/share/tessdata"
+        ]
+        for dir in dirs {
+            let contents = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
+            for file in contents where file.hasSuffix(".traineddata") {
+                codes.insert(String(file.dropLast(".traineddata".count)))
+            }
+        }
+        installedCodes = codes
     }
 
     func downloadPack(_ pack: TesseractLanguagePack) async {
@@ -142,6 +154,7 @@ final class TesseractManager: ObservableObject {
 
 final class TesseractOCREngine: OCREngine, @unchecked Sendable {
     let name = "Tesseract (Local)"
+    private static let sharedCIContext = CIContext(options: [.useSoftwareRenderer: false])
     private let binaryPath: String
     private let tessdataPath: String
     private let languageCode: String
@@ -153,57 +166,237 @@ final class TesseractOCREngine: OCREngine, @unchecked Sendable {
     }
 
     func recognize(image: CGImage, options: OCROptions) async throws -> OCRResult {
-        let packPath = (tessdataPath as NSString).appendingPathComponent("\(languageCode).traineddata")
-        guard FileManager.default.fileExists(atPath: packPath) else {
+        guard image.width >= 4 && image.height >= 4 else {
+            throw OCREngineError.invalidImage
+        }
+
+        let resolvedTessdataDir = Self.resolveTessdataDir(preferred: tessdataPath, languageCode: languageCode)
+        guard let resolvedTessdataDir else {
             throw OCREngineError.tesseractLanguagePackMissing(languageCode)
         }
 
         return try await Task.detached(priority: .userInitiated) {
-            let tempURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("sniperhat_\(UUID().uuidString).png")
-            defer { try? FileManager.default.removeItem(at: tempURL) }
+            var blocks = try Self.runTesseractTSV(
+                image: image,
+                binaryPath: self.binaryPath,
+                tessdataDir: resolvedTessdataDir,
+                languageCode: self.languageCode,
+                psm: "6"
+            )
 
-            let rep = NSBitmapImageRep(cgImage: image)
-            guard let pngData = rep.representation(using: .png, properties: [:]) else {
-                throw OCREngineError.invalidImage
-            }
-            try pngData.write(to: tempURL, options: .atomic)
-
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: self.binaryPath)
-            process.arguments = [
-                tempURL.path,
-                "stdout",
-                "--tessdata-dir", self.tessdataPath,
-                "-l", self.languageCode,
-                "--psm", "6"
-            ]
-
-            let stdoutPipe = Pipe()
-            let stderrPipe = Pipe()
-            process.standardOutput = stdoutPipe
-            process.standardError = stderrPipe
-
-            try process.run()
-            process.waitUntilExit()
-
-            let outputData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-            let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-
-            guard process.terminationStatus == 0 else {
-                let errMsg = String(data: errData, encoding: .utf8) ?? "Unknown error"
-                throw OCREngineError.recognitionFailed(errMsg.trimmingCharacters(in: .whitespacesAndNewlines))
+            // Fallback 1: Inverted high-contrast grayscale (white/light text on dark wallpapers)
+            if blocks.isEmpty, let inverted = Self.makeEnhancedImage(image, invertColors: true, upscale: true) {
+                if let invBlocks = try? Self.runTesseractTSV(
+                    image: inverted,
+                    binaryPath: self.binaryPath,
+                    tessdataDir: resolvedTessdataDir,
+                    languageCode: self.languageCode,
+                    psm: "6"
+                ), !invBlocks.isEmpty {
+                    blocks = invBlocks
+                }
             }
 
-            let text = (String(data: outputData, encoding: .utf8) ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            // Fallback 2: High-contrast upscaled grayscale + sparse text mode (psm 11) for scattered diagrams/wallpapers
+            if blocks.isEmpty, let enhanced = Self.makeEnhancedImage(image, invertColors: false, upscale: true) {
+                if let sparseBlocks = try? Self.runTesseractTSV(
+                    image: enhanced,
+                    binaryPath: self.binaryPath,
+                    tessdataDir: resolvedTessdataDir,
+                    languageCode: self.languageCode,
+                    psm: "11"
+                ), !sparseBlocks.isEmpty {
+                    blocks = sparseBlocks
+                }
+            }
 
+            var qrURLs: [URL] = []
+            if options.detectQRCodes {
+                let barcodeReq = VNDetectBarcodesRequest()
+                barcodeReq.symbologies = [.qr]
+                let handler = VNImageRequestHandler(cgImage: image, options: [:])
+                if (try? handler.perform([barcodeReq])) != nil, let results = barcodeReq.results {
+                    for qr in results {
+                        if let payload = qr.payloadStringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                           let url = URL(string: payload),
+                           let scheme = url.scheme?.lowercased(),
+                           ["http", "https"].contains(scheme) {
+                            qrURLs.append(url)
+                        }
+                    }
+                }
+            }
+
+            let rawText = blocks.map(\.text).joined(separator: "\n")
             return OCRResult(
-                rawText: text,
-                blocks: [],
-                detectedQRURLs: [],
+                rawText: rawText,
+                blocks: blocks,
+                detectedQRURLs: qrURLs,
                 engineName: self.name
             )
         }.value
+    }
+
+    private static func resolveTessdataDir(preferred: String, languageCode: String) -> String? {
+        let candidates = [
+            preferred,
+            "/opt/homebrew/share/tessdata",
+            "/usr/local/share/tessdata"
+        ]
+        for dir in candidates {
+            let pack = (dir as NSString).appendingPathComponent("\(languageCode).traineddata")
+            if FileManager.default.fileExists(atPath: pack) {
+                return dir
+            }
+        }
+        return nil
+    }
+
+    private static func runTesseractTSV(
+        image: CGImage,
+        binaryPath: String,
+        tessdataDir: String,
+        languageCode: String,
+        psm: String
+    ) throws -> [OCRTextBlock] {
+        let pngData = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(pngData, UTType.png.identifier as CFString, 1, nil) else {
+            throw OCREngineError.invalidImage
+        }
+        CGImageDestinationAddImage(dest, image, nil)
+        guard CGImageDestinationFinalize(dest) else {
+            throw OCREngineError.invalidImage
+        }
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: binaryPath)
+        process.arguments = [
+            "stdin",
+            "stdout",
+            "--tessdata-dir", tessdataDir,
+            "-l", languageCode,
+            "--oem", "1",
+            "--psm", psm,
+            "--loglevel", "OFF",
+            "tsv"
+        ]
+
+        let stdinPipe = Pipe()
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        process.standardInput = stdinPipe
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+
+        try process.run()
+        stdinPipe.fileHandleForWriting.write(pngData as Data)
+        try? stdinPipe.fileHandleForWriting.close()
+
+        let outputData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+        let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+
+        guard process.terminationStatus == 0 else {
+            let errMsg = String(data: errData, encoding: .utf8) ?? "Unknown error"
+            throw OCREngineError.recognitionFailed(errMsg.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+
+        guard let tsv = String(data: outputData, encoding: .utf8) else { return [] }
+        return parseTSV(tsv, imageWidth: CGFloat(image.width), imageHeight: CGFloat(image.height))
+    }
+
+    private static func parseTSV(_ tsv: String, imageWidth: CGFloat, imageHeight: CGFloat) -> [OCRTextBlock] {
+        guard imageWidth > 0, imageHeight > 0 else { return [] }
+        let lines = tsv.components(separatedBy: .newlines)
+        guard lines.count > 1 else { return [] }
+
+        var wordsByLine: [(lineKey: String, block: OCRTextBlock)] = []
+        wordsByLine.reserveCapacity(lines.count)
+
+        for row in lines.dropFirst() {
+            guard !row.isEmpty else { continue }
+            let cols = row.components(separatedBy: "\t")
+            guard cols.count >= 12 else { continue }
+            guard let level = Int(cols[0]), level == 5 else { continue }
+
+            let word = cols[11].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !word.isEmpty else { continue }
+
+            guard let left = Double(cols[6]),
+                  let top = Double(cols[7]),
+                  let width = Double(cols[8]),
+                  let height = Double(cols[9]) else {
+                continue
+            }
+
+            let rawConf = Float(cols[10]) ?? 80.0
+            let confidence = max(0, min(1, rawConf / 100.0))
+
+            // Convert top-left pixel coordinates to Vision normalized bottom-left coordinates (0..1)
+            let normX = CGFloat(left) / imageWidth
+            let normW = CGFloat(width) / imageWidth
+            let normH = CGFloat(height) / imageHeight
+            let normY = 1.0 - (CGFloat(top + height) / imageHeight)
+
+            let lineKey = "\(cols[1])_\(cols[2])_\(cols[3])_\(cols[4])"
+            let block = OCRTextBlock(
+                text: word,
+                boundingBox: CGRect(x: normX, y: normY, width: normW, height: normH),
+                confidence: confidence
+            )
+            wordsByLine.append((lineKey: lineKey, block: block))
+        }
+
+        // Merge adjacent words on the same Tesseract line unless separated by a column-sized gap
+        var merged: [(lineKey: String, block: OCRTextBlock)] = []
+        merged.reserveCapacity(wordsByLine.count)
+        for entry in wordsByLine {
+            if let last = merged.last, last.lineKey == entry.lineKey {
+                let gap = entry.block.boundingBox.minX - last.block.boundingBox.maxX
+                let lineH = max(last.block.boundingBox.height, entry.block.boundingBox.height)
+                if gap <= max(lineH * 1.8, 0.022) {
+                    let combinedRect = last.block.boundingBox.union(entry.block.boundingBox)
+                    let avgConf = (last.block.confidence + entry.block.confidence) * 0.5
+                    merged[merged.count - 1] = (
+                        lineKey: entry.lineKey,
+                        block: OCRTextBlock(
+                            text: last.block.text + " " + entry.block.text,
+                            boundingBox: combinedRect,
+                            confidence: avgConf
+                        )
+                    )
+                    continue
+                }
+            }
+            merged.append(entry)
+        }
+        return merged.map(\.block)
+    }
+
+    private static func makeEnhancedImage(_ image: CGImage, invertColors: Bool, upscale: Bool) -> CGImage? {
+        var current = CIImage(cgImage: image)
+
+        if upscale && image.width < 1400 && image.height < 900 {
+            if let scaleFilter = CIFilter(name: "CILanczosScaleTransform") {
+                scaleFilter.setValue(current, forKey: kCIInputImageKey)
+                scaleFilter.setValue(2.0, forKey: kCIInputScaleKey)
+                scaleFilter.setValue(1.0, forKey: kCIInputAspectRatioKey)
+                if let out = scaleFilter.outputImage { current = out }
+            }
+        }
+
+        if let colorFilter = CIFilter(name: "CIColorControls") {
+            colorFilter.setValue(current, forKey: kCIInputImageKey)
+            colorFilter.setValue(0.0, forKey: kCIInputSaturationKey)
+            colorFilter.setValue(2.2, forKey: kCIInputContrastKey)
+            if let out = colorFilter.outputImage { current = out }
+        }
+
+        if invertColors, let invertFilter = CIFilter(name: "CIColorInvert") {
+            invertFilter.setValue(current, forKey: kCIInputImageKey)
+            if let out = invertFilter.outputImage { current = out }
+        }
+
+        return sharedCIContext.createCGImage(current, from: current.extent.integral)
     }
 }
